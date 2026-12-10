@@ -1,0 +1,18 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  overscroll-behavior: none;
+  background: #f1f5f9;
+  font-family: 'Hiragino Sans', 'Noto Sans JP', 'Yu Gothic', system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+.no-select { -webkit-user-select: none; user-select: none; }
+.btn { @apply inline-flex items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors; }
+.btn-primary { @apply bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50; }
+.btn-ghost { @apply bg-white text-slate-700 border border-slate-300 hover:bg-slate-100 disabled:opacity-50; }
+.btn-danger { @apply bg-red-600 text-white hover:bg-red-700; }
+.input { @apply w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500; }
