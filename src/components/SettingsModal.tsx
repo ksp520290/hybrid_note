@@ -3,6 +3,10 @@ import { ArrowDown, CheckCircle2, ExternalLink, Eye, EyeOff, Loader2, Smartphone
 import { Modal } from './Modal';
 import { getSetting, setSetting } from '../db';
 import { DEFAULT_MODEL, testConnection } from '../lib/gemini';
+import { useEditor } from '../store/editor';
+import { usePrefs } from '../store/prefs';
+import { DataPanel } from './DataPanel';
+import { NotebookLookPanel } from './NotebookLookPanel';
 
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
   return (
@@ -125,7 +129,10 @@ function Help() {
     ['選択', '投げ縄/矩形で手書きを囲み、移動・拡大縮小・削除。'],
     ['PDF・画像', '上部の読み込みボタンから。新規ノート化、または今のノートへ背景として一括追加。背景は「背景調整モード」でのみ動かせます。'],
     ['ショートカット', 'Ctrl+Z 元に戻す / Ctrl+Y(Shift+Z) やり直し / ←→ ページ移動 / Delete 選択削除 / P ペン M マーカー E 消しゴム V 選択 T テキスト H 移動'],
-    ['保存', '変更は自動で端末内(IndexedDB)に保存されます。バックアップはホームの「エクスポート」から。']
+    ['目次', '左サイドバーの「目次」タブで項目の追加・編集・並び替え・デザイン変更。冒頭の目次ページと同期し、項目をタップでジャンプ。ページを挿入・削除・並び替えても番号は自動更新されます。'],
+    ['検索', '上部の虫めがね(Ctrl+F)でノート内のテキストと目次タイトルを検索し、ヒットしたページへジャンプ。'],
+    ['出力', '上部のダウンロードボタンから、背景+文字+手書きを合成したPDF(全ページ/現在のページ)・PNG画像を出力。'],
+    ['保存', '変更は自動で端末内(IndexedDB)に保存されます。バックアップ・復元・使用容量は「データ」タブから。']
   ];
   return (
     <dl className="space-y-3">
@@ -136,15 +143,55 @@ function Help() {
   );
 }
 
-export function SettingsModal({ onClose, initialTab = 'help' }: { onClose: () => void; initialTab?: 'help' | 'ocr' }) {
-  const [tab, setTab] = useState<'help' | 'ocr'>(initialTab);
+function ViewPanel() {
+  const p = usePrefs();
+  return (
+    <div className="space-y-4 text-sm">
+      <section className="rounded-xl border p-3">
+        <h3 className="mb-2 font-bold">ページめくりアニメーション</h3>
+        <label className="mb-3 flex items-center gap-2">
+          <input type="checkbox" checked={p.flipEnabled} onChange={(e) => p.setFlipEnabled(e.target.checked)} />ページ送り・戻しで紙がめくれる演出を使う
+        </label>
+        <div className="flex gap-2">
+          {([['normal', '標準'], ['fast', '高速']] as const).map(([k, l]) => (
+            <button key={k} disabled={!p.flipEnabled} onClick={() => p.setFlipSpeed(k)}
+              className={`flex-1 rounded-lg border py-1.5 disabled:opacity-40 ${p.flipSpeed === k ? 'border-blue-500 bg-blue-50 font-bold' : ''}`}>{l}</button>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-slate-500">演出中も手書き・入力は止まりません。連続でページを送ると演出は自動で省略されます。OSの「視差効果を減らす」設定も尊重します。</p>
+      </section>
+    </div>
+  );
+}
+
+function NotebookTab() {
+  const nb = useEditor((s) => s.notebook);
+  if (!nb) return null;
+  return <NotebookLookPanel key={nb.id} nb={nb} onChange={(c) => {
+    const st = useEditor.getState();
+    if (c.cover) st.patchCover(c.cover);
+    if (c.settings) st.patchSettings((x) => ({ ...x, ...c.settings }));
+  }} />;
+}
+
+type Tab = 'help' | 'view' | 'notebook' | 'data' | 'ocr';
+
+export function SettingsModal({ onClose, initialTab = 'help', onDataChanged }: { onClose: () => void; initialTab?: Tab; onDataChanged?: () => void }) {
+  const [tab, setTab] = useState<Tab>(initialTab);
+  const hasNb = !!useEditor((s) => s.notebook);
+  const tabs: [Tab, string][] = [['help', '使い方'], ['view', '表示'], ...(hasNb ? [['notebook', 'このノート'] as [Tab, string]] : []), ['data', 'データ'], ['ocr', 'OCR設定']];
   return (
     <Modal title="設定・ヘルプ" onClose={onClose} size="lg">
-      <div className="mb-3 flex gap-1 rounded-lg bg-slate-100 p-1 text-sm">
-        <button className={`flex-1 rounded-md py-1.5 ${tab === 'help' ? 'bg-white font-bold shadow' : ''}`} onClick={() => setTab('help')}>基本の使い方</button>
-        <button className={`flex-1 rounded-md py-1.5 ${tab === 'ocr' ? 'bg-white font-bold shadow' : ''}`} onClick={() => setTab('ocr')}>手書き文字起こし(OCR)の設定ガイド</button>
+      <div className="mb-3 flex gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1 text-sm">
+        {tabs.map(([k, l]) => (
+          <button key={k} className={`flex-1 whitespace-nowrap rounded-md px-2 py-1.5 ${tab === k ? 'bg-white font-bold shadow' : ''}`} onClick={() => setTab(k)}>{l}</button>
+        ))}
       </div>
-      {tab === 'help' ? <Help /> : <OcrGuide />}
+      {tab === 'help' && <Help />}
+      {tab === 'view' && <ViewPanel />}
+      {tab === 'notebook' && <NotebookTab />}
+      {tab === 'data' && <DataPanel onChanged={onDataChanged} />}
+      {tab === 'ocr' && <OcrGuide />}
     </Modal>
   );
 }
