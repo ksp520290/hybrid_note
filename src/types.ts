@@ -1,6 +1,4 @@
 // ===== データ型定義 (IndexedDBスキーマと共通) =====
-// 将来のフェーズ(目次・ページめくり・合成PDF出力・デザイン設定)用に
-// extra / settings などの拡張フィールドを予約しています。
 
 export type Template = 'blank' | 'ruled' | 'grid' | 'dot';
 export type PaperKind = 'A4' | 'B5' | 'free';
@@ -46,10 +44,25 @@ export interface Page {
   background: Background;
   texts: TextBox[];
   strokes: Stroke[];
-  extra?: Record<string, unknown>; // 将来拡張(目次マーク等)
+  /** 拡張領域。extra.toc === true のページは「目次ページ」 */
+  extra?: Record<string, unknown>;
 }
 
-export interface Cover { kind: 'preset' | 'image'; preset: number; assetId?: string }
+/** 表紙の質感 (Phase 4) */
+export type CoverStyle = 'plain' | 'hard' | 'campus' | 'leather';
+export interface Cover { kind: 'preset' | 'image'; preset: number; assetId?: string; style?: CoverStyle }
+
+/** 目次 (Phase 5): 項目はページIDで紐づく。ページ番号は pageIds から都度計算する */
+export type TocDesign = 'simple' | 'ruled' | 'dots';
+export interface TocItem { id: string; title: string; pageId: string }
+export interface TocSettings { title: string; design: TocDesign; items: TocItem[] }
+
+export interface NotebookSettings {
+  /** 厚み係数 k (厚み = 基本厚み + k * sqrt(ページ数)) */
+  thickK?: number;
+  toc?: TocSettings;
+  [key: string]: unknown;
+}
 
 export interface Notebook {
   id: string;
@@ -61,7 +74,7 @@ export interface Notebook {
   template: Template; // 新規ページの既定背景
   pageIds: string[];
   schemaVersion: 1;
-  settings?: Record<string, unknown>; // 将来拡張(デザイン設定等)
+  settings?: NotebookSettings;
 }
 
 export interface AssetRec { id: string; notebookId: string; name: string; mime: string; blob: Blob }
