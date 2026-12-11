@@ -19,6 +19,7 @@ function TextBoxView({ pageId, t, scale, interactive }: { pageId: string; t: Tex
   const tool = useEditor((s) => s.tool);
   const selected = useEditor((s) => s.selection.textId === t.id && s.selection.pageId === pageId);
   const focusId = useEditor((s) => s.focusTextId);
+  const hit = useEditor((s) => s.highlight?.textId === t.id && s.highlight.pageId === pageId);
   const ref = useRef<HTMLTextAreaElement>(null);
   const editable = interactive && tool === 'text';
   const u = 1 / scale;
@@ -61,6 +62,7 @@ function TextBoxView({ pageId, t, scale, interactive }: { pageId: string; t: Tex
       style={{
         position: 'absolute', left: t.x, top: t.y, width: t.w, height: t.h,
         pointerEvents: editable ? 'auto' : 'none',
+        background: hit ? 'rgba(250,204,21,.45)' : undefined, transition: 'background .3s',
         outline: selected && editable ? `${2 * u}px solid #3b82f6` : editable ? `${1 * u}px dashed #94a3b8` : 'none'
       }}
     >
