@@ -3,6 +3,8 @@ import { BookOpen, ChevronLeft, ChevronRight, Maximize, Square, ZoomIn, ZoomOut 
 import { useEditor } from '../store/editor';
 import { clamp } from '../lib/util';
 import { PageView } from './PageView';
+import { PageFlip, type FlipState } from './PageFlip';
+import { usePrefs } from '../store/prefs';
 
 export function Viewer() {
   const nb = useEditor((s) => s.notebook);
@@ -18,6 +20,11 @@ export function Viewer() {
   const anchor = useRef<{ fx: number; fy: number; ox: number; oy: number } | null>(null);
   const toolRef = useRef(tool);
   toolRef.current = tool;
+  const flipOn = usePrefs((s) => s.flipEnabled);
+  const flipMs = usePrefs((s) => (s.flipSpeed === 'fast' ? 260 : 560));
+  const [flip, setFlip] = useState<FlipState | null>(null);
+  const prev = useRef<{ key: string; start: number; spread: boolean } | null>(null);
+  const flipUntil = useRef(0);
 
   useEffect(() => {
     const el = ref.current;
@@ -133,6 +140,22 @@ export function Viewer() {
   const start = viewMode === 'spread' ? current - (current % 2) : current;
   const ids = nb ? (viewMode === 'spread' ? [nb.pageIds[start], nb.pageIds[start + 1]].filter(Boolean) : [nb.pageIds[current]]) : [];
   const step = viewMode === 'spread' ? 2 : 1;
+  const idKey = ids.join('|');
+
+  // ページ送りの検知 → めくり演出(連続送り中・見開き端ページ・モード切替直後・OFF設定時は演出なしで即時切替)
+  useEffect(() => {
+    const p = prev.current;
+    prev.current = { key: idKey, start, spread: viewMode === 'spread' };
+    if (!p || p.key === idKey || !flipOn || p.spread !== (viewMode === 'spread') || start === p.start) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const from = p.key.split('|'), to = idKey.split('|');
+    if (Date.now() < flipUntil.current) { setFlip(null); return; }
+    if (viewMode === 'spread' && (from.length !== 2 || to.length !== 2)) return;
+    flipUntil.current = Date.now() + flipMs;
+    setFlip({ key: Date.now(), dir: start > p.start ? 1 : -1, from, to, spread: viewMode === 'spread' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idKey]);
+
   const go = (d: number) => useEditor.getState().setCurrent(viewMode === 'spread' ? start + d * 2 : current + d);
 
   useEffect(() => {
@@ -160,10 +183,13 @@ export function Viewer() {
         style={{ touchAction: 'none', cursor: tool === 'hand' ? 'grab' : undefined }}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
       >
-        <div className="m-auto flex flex-none items-start gap-4 p-4">
-          {ids.map((id) => (
-            <PageView key={id} pageId={id} scale={scale} interactive label={String(nb.pageIds.indexOf(id) + 1)} />
-          ))}
+        <div className="m-auto flex-none p-4">
+          <div className="relative flex items-start gap-4">
+            {ids.map((id) => (
+              <PageView key={id} pageId={id} scale={scale} interactive label={String(nb.pageIds.indexOf(id) + 1)} />
+            ))}
+            {flip && <PageFlip key={flip.key} flip={flip} scale={scale} ms={flipMs} onDone={() => setFlip(null)} />}
+          </div>
         </div>
       </div>
 
