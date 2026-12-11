@@ -1,9 +1,11 @@
-import { memo } from 'react';
+import { memo, useRef } from 'react';
 import { useEditor } from '../store/editor';
 import type { Background, Template } from '../types';
 import { useAssetUrl } from '../lib/assets';
 import { InkCanvas } from './InkCanvas';
 import { TextLayer } from './TextLayer';
+import { TocLayer } from './TocLayer';
+import { getToc, hitTocRow, isTocPage, layoutToc } from '../lib/toc';
 
 function templateStyle(t: Template): React.CSSProperties {
   switch (t) {
@@ -50,9 +52,26 @@ export const PageView = memo(function PageView({ pageId, scale, interactive, lab
   const page = useEditor((s) => s.pages[pageId]);
   const paper = useEditor((s) => s.notebook?.paper);
   const adjust = useEditor((s) => s.adjustMode);
+  const tap = useRef<{ x: number; y: number; t: number; type: string } | null>(null);
   if (!page || !paper) return null;
   const { width: W, height: H } = paper;
   const bg = page.background;
+  const isToc = isTocPage(page);
+
+  // 目次ページ: 項目をタップ/クリックで該当ページへジャンプ(ペンは筆記なので除外)
+  const onTapUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = tap.current;
+    tap.current = null;
+    if (!d || !isToc || !interactive || adjust || d.type === 'pen' || e.pointerType === 'pen') return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8 || Date.now() - d.t > 500) return;
+    const nb = useEditor.getState().notebook;
+    if (!nb) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const L = layoutToc(W, H, getToc(nb), nb.pageIds);
+    const row = hitTocRow(L, (e.clientX - r.left) / scale, (e.clientY - r.top) / scale);
+    const item = row && getToc(nb).items.find((i) => i.id === row.id);
+    if (item && !row.broken) useEditor.getState().jumpToPage(item.pageId);
+  };
 
   const onDouble = (e: React.MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('[data-tb]')) return;
@@ -79,9 +98,12 @@ export const PageView = memo(function PageView({ pageId, scale, interactive, lab
       className="relative flex-none bg-white shadow-xl"
       style={{ width: W * scale, height: H * scale }}
       onDoubleClick={interactive ? onDouble : undefined}
+      onPointerDown={(e) => { tap.current = { x: e.clientX, y: e.clientY, t: Date.now(), type: e.pointerType }; }}
+      onPointerUp={onTapUp}
     >
       <div className="absolute left-0 top-0 overflow-hidden" style={{ width: W, height: H, transform: `scale(${scale})`, transformOrigin: '0 0' }}>
         <BackgroundLayer bg={bg} />
+        {isToc && <TocLayer W={W} H={H} />}
         <TextLayer pageId={pageId} scale={scale} interactive={interactive} />
       </div>
       <InkCanvas pageId={pageId} W={W} H={H} scale={scale} interactive={interactive} />
