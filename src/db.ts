@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type { AssetRec, Background, Bundle, Cover, Notebook, Page, Paper, Template } from './types';
-import { blobToDataURL, dataURLToBlob, uid } from './lib/util';
+import { defaultToc } from './lib/toc';
+import { uid } from './lib/util';
 
 class NoteDB extends Dexie {
   notebooks!: Table<Notebook, string>;
@@ -38,16 +39,22 @@ export interface NewNotebookOpts {
   paper: Paper;
   template: Template;
   backgrounds?: Background[];
+  /** 先頭に目次ページを置く(既定: 白紙/テンプレートから作る時のみ true、PDF・画像取り込み時は false) */
+  tocPage?: boolean;
 }
 export async function createNotebook(o: NewNotebookOpts): Promise<Notebook> {
   const id = o.id ?? uid();
   const bgs: Background[] = o.backgrounds?.length ? o.backgrounds : [{ kind: 'template', template: o.template }];
   const pages: Page[] = bgs.map((background) => ({ id: uid(), notebookId: id, background, texts: [], strokes: [] }));
+  if (o.tocPage ?? !o.backgrounds?.length) {
+    pages.unshift({ id: uid(), notebookId: id, background: { kind: 'template', template: 'blank' }, texts: [], strokes: [], extra: { toc: true } });
+  }
   const now = Date.now();
   const nb: Notebook = {
     id, title: o.title || '無題のノート', createdAt: now, updatedAt: now,
     cover: o.cover, paper: o.paper, template: o.template,
-    pageIds: pages.map((p) => p.id), schemaVersion: 1
+    pageIds: pages.map((p) => p.id), schemaVersion: 1,
+    settings: { toc: defaultToc() }
   };
   await db.transaction('rw', db.notebooks, db.pages, async () => {
     await db.pages.bulkPut(pages);
@@ -68,7 +75,7 @@ export async function patchNotebook(id: string, patch: Partial<Notebook>) {
   await db.notebooks.update(id, { ...patch, updatedAt: Date.now() });
 }
 
-async function loadBundle(id: string): Promise<Bundle | null> {
+export async function loadBundle(id: string): Promise<Bundle | null> {
   const notebook = await db.notebooks.get(id);
   if (!notebook) return null;
   const pages = await db.pages.where('notebookId').equals(id).toArray();
@@ -77,7 +84,7 @@ async function loadBundle(id: string): Promise<Bundle | null> {
 }
 
 /** バンドルのID(ノート/ページ/アセット)を全て振り直す(複製・インポート用) */
-function remapBundle(b: Bundle): Bundle {
+export function remapBundle(b: Bundle): Bundle {
   const nid = uid();
   const amap = new Map<string, string>();
   const pmap = new Map<string, string>();
@@ -90,14 +97,18 @@ function remapBundle(b: Bundle): Bundle {
   });
   const cover: Cover = { ...b.notebook.cover };
   if (cover.assetId) cover.assetId = amap.get(cover.assetId) ?? cover.assetId;
+  const toc = b.notebook.settings?.toc;
+  const settings = toc
+    ? { ...b.notebook.settings, toc: { ...toc, items: toc.items.map((i) => ({ ...i, pageId: pmap.get(i.pageId) ?? i.pageId })) } }
+    : b.notebook.settings;
   const notebook: Notebook = {
-    ...b.notebook, id: nid, cover,
+    ...b.notebook, id: nid, cover, settings,
     pageIds: b.notebook.pageIds.map((x) => pmap.get(x)).filter((x): x is string => !!x)
   };
   return { notebook, pages, assets };
 }
 
-async function saveBundle(b: Bundle) {
+export async function saveBundle(b: Bundle) {
   await db.transaction('rw', db.notebooks, db.pages, db.assets, async () => {
     await db.assets.bulkPut(b.assets);
     await db.pages.bulkPut(b.pages);
@@ -113,36 +124,4 @@ export async function duplicateNotebook(id: string): Promise<string | null> {
   c.notebook = { ...c.notebook, title: b.notebook.title + ' のコピー', createdAt: now, updatedAt: now };
   await saveBundle(c);
   return c.notebook.id;
-}
-
-/** JSONエクスポート(画像・PDFページはdataURLとして埋め込み) */
-export async function exportNotebooks(ids?: string[]): Promise<Blob> {
-  const all = ids ?? (await db.notebooks.toCollection().primaryKeys());
-  const out: unknown[] = [];
-  for (const id of all) {
-    const b = await loadBundle(id);
-    if (!b) continue;
-    const assets = [];
-    for (const a of b.assets) assets.push({ id: a.id, name: a.name, mime: a.mime, data: await blobToDataURL(a.blob) });
-    out.push({ notebook: b.notebook, pages: b.pages, assets });
-  }
-  const json = JSON.stringify({ app: 'hybrid-note', schemaVersion: 1, exportedAt: Date.now(), notebooks: out });
-  return new Blob([json], { type: 'application/json' });
-}
-
-export async function importBackup(file: File): Promise<number> {
-  const data = JSON.parse(await file.text());
-  if (data?.app !== 'hybrid-note' || !Array.isArray(data.notebooks)) throw new Error('このアプリのバックアップファイルではありません');
-  let n = 0;
-  for (const item of data.notebooks) {
-    const assets: AssetRec[] = [];
-    for (const a of item.assets ?? []) {
-      assets.push({ id: a.id, notebookId: item.notebook.id, name: a.name, mime: a.mime, blob: await dataURLToBlob(a.data) });
-    }
-    const b = remapBundle({ notebook: item.notebook, pages: item.pages ?? [], assets });
-    b.notebook.updatedAt = Date.now();
-    await saveBundle(b);
-    n++;
-  }
-  return n;
 }
