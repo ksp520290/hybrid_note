@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
 import { useEditor } from '../store/editor';
 import { PageView } from './PageView';
+import { TocPanel } from './TocPanel';
 
 const TW = 124; // サムネイル幅
 
@@ -40,15 +41,13 @@ export function LeftSidebar() {
   const inView = (i: number) => (viewMode === 'spread' ? i === start || i === start + 1 : i === current);
 
   return (
-    <aside className="flex w-[176px] flex-none flex-col border-r bg-white">
+    <aside className={`flex flex-none flex-col border-r bg-white ${tab === 'toc' ? 'w-[248px]' : 'w-[176px]'}`}>
       <div className="flex border-b text-xs">
         <button className={`flex-1 py-2 ${tab === 'pages' ? 'border-b-2 border-blue-600 font-bold text-blue-700' : 'text-slate-500'}`} onClick={() => setTab('pages')}>ページ</button>
         <button className={`flex-1 py-2 ${tab === 'toc' ? 'border-b-2 border-blue-600 font-bold text-blue-700' : 'text-slate-500'}`} onClick={() => setTab('toc')}>目次</button>
       </div>
       {tab === 'toc' ? (
-        <div className="p-3 text-xs leading-relaxed text-slate-500">
-          目次機能は今後のアップデートで追加予定です。<br />(ページごとの見出し自動抽出など)
-        </div>
+        <TocPanel />
       ) : (
         <>
           <div className="flex flex-wrap gap-1 border-b p-1.5">
