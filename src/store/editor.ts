@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { db } from '../db';
-import type { Align, Background, FontKey, Notebook, Page, Stroke, Template, TextBox } from '../types';
+import type { Align, Background, Cover, FontKey, Notebook, NotebookSettings, Page, Stroke, Template, TextBox, TocSettings } from '../types';
 import { clamp, uid } from '../lib/util';
+import { defaultToc, isTocPage } from '../lib/toc';
 
 export type Tool = 'pen' | 'marker' | 'eraser' | 'select' | 'text' | 'hand';
 export interface TextDefaults {
@@ -55,6 +56,8 @@ interface EditorState {
   focusTextId: string | null;
   leftOpen: boolean;
   rightOpen: boolean;
+  searchOpen: boolean;
+  highlight: { pageId: string; textId?: string; t: number } | null;
 
   open(id: string): Promise<void>;
   close(): Promise<void>;
@@ -78,6 +81,13 @@ interface EditorState {
   deletePage(id: string): boolean;
   movePage(from: number, to: number): void;
   insertBackgroundPages(bgs: Background[], afterIndex: number): void;
+  // ---- Phase 4/5 ----
+  jumpToPage(pageId: string): void;
+  flashText(pageId: string, textId?: string): void;
+  patchSettings(fn: (s: NotebookSettings) => NotebookSettings): void;
+  patchToc(fn: (t: TocSettings) => TocSettings): void;
+  patchCover(cover: Cover): void;
+  setTocPage(on: boolean): void;
 }
 
 export const useEditor = create<EditorState>((set, get) => {
@@ -117,7 +127,7 @@ export const useEditor = create<EditorState>((set, get) => {
     textDefaults: { fontSize: 20, color: '#111827', fontFamily: 'gothic', bold: false, italic: false, underline: false, align: 'left' },
     adjustMode: false,
     selection: EMPTY_SEL, focusTextId: null,
-    leftOpen: true, rightOpen: true,
+    leftOpen: true, rightOpen: true, searchOpen: false, highlight: null,
 
     async open(id) {
       set({ loading: true, error: null });
@@ -329,6 +339,7 @@ export const useEditor = create<EditorState>((set, get) => {
       const src = s.pages[id];
       const nb = s.notebook;
       if (!src || !nb) return;
+      if (isTocPage(src)) return; // 目次ページは1つだけ
       const copy: Page = { ...src, id: uid() };
       const i = nb.pageIds.indexOf(id);
       s.commit((d) => ({
@@ -353,6 +364,7 @@ export const useEditor = create<EditorState>((set, get) => {
       const s = get();
       const nb = s.notebook;
       if (!nb || from === to || to < 0 || to >= nb.pageIds.length) return;
+      if (isTocPage(s.pages[nb.pageIds[0]]) && (from === 0 || to === 0)) return; // 目次ページは常に先頭
       s.commit((d) => {
         const ids = d.pageIds.slice();
         const [m] = ids.splice(from, 1);
@@ -375,6 +387,50 @@ export const useEditor = create<EditorState>((set, get) => {
         };
       });
       set({ current: afterIndex + 1 });
+    },
+
+    jumpToPage(pageId) {
+      const i = get().notebook?.pageIds.indexOf(pageId) ?? -1;
+      if (i >= 0) get().setCurrent(i);
+    },
+    flashText(pageId, textId) {
+      const t = Date.now();
+      set({ highlight: { pageId, textId, t } });
+      window.setTimeout(() => { if (get().highlight?.t === t) set({ highlight: null }); }, 2500);
+    },
+    patchSettings(fn) {
+      const nb = get().notebook;
+      if (!nb) return;
+      set({ notebook: { ...nb, settings: fn({ ...(nb.settings ?? {}) }) }, saveStatus: 'dirty' });
+      metaDirty = true;
+      schedule();
+    },
+    patchToc(fn) {
+      get().patchSettings((st) => ({ ...st, toc: fn(st.toc ?? defaultToc()) }));
+    },
+    patchCover(cover) {
+      const nb = get().notebook;
+      if (!nb) return;
+      set({ notebook: { ...nb, cover }, saveStatus: 'dirty' });
+      metaDirty = true;
+      schedule();
+    },
+    setTocPage(on) {
+      const s = get();
+      const nb = s.notebook;
+      if (!nb) return;
+      const tocId = nb.pageIds.find((id) => isTocPage(s.pages[id]));
+      if (on && !tocId) {
+        const p: Page = { ...newPage(nb.id, 'blank'), extra: { toc: true } };
+        s.commit((d) => ({ pageIds: [p.id, ...d.pageIds], pages: { ...d.pages, [p.id]: p } }));
+        set({ current: 0 });
+      } else if (!on && tocId && nb.pageIds.length > 1) {
+        s.commit((d) => {
+          const pages = { ...d.pages };
+          delete pages[tocId];
+          return { pageIds: d.pageIds.filter((x) => x !== tocId), pages };
+        });
+      }
     }
   };
 });
