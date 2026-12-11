@@ -1,4 +1,4 @@
-import type { FontKey, Paper, PaperKind, Template } from '../types';
+import type { CoverStyle, FontKey, Paper, PaperKind, Template } from '../types';
 
 export const uid = (): string =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -21,8 +21,10 @@ export function makePaper(kind: PaperKind, w = 794, h = 1123): Paper {
 export const THICK_BASE = 4;
 export const THICK_K = 2.4;
 export const THICK_MAX = 40;
-export const thickness = (pages: number) =>
-  Math.min(THICK_MAX, THICK_BASE + THICK_K * Math.sqrt(Math.max(1, pages)));
+export const THICK_K_MIN = 0.5;
+export const THICK_K_MAX = 6;
+export const thickness = (pages: number, k: number = THICK_K) =>
+  Math.min(THICK_MAX, THICK_BASE + k * Math.sqrt(Math.max(1, pages)));
 
 export const COVERS = [
   { name: '紺', bg: 'linear-gradient(135deg,#1e3a8a,#3b82f6)' },
@@ -33,6 +35,13 @@ export const COVERS = [
   { name: 'ピンク', bg: 'linear-gradient(135deg,#be185d,#f9a8d4)' },
   { name: '紫', bg: 'linear-gradient(135deg,#5b21b6,#a78bfa)' },
   { name: '白', bg: 'linear-gradient(135deg,#e2e8f0,#f8fafc)' }
+];
+
+export const COVER_STYLES: { key: CoverStyle; label: string }[] = [
+  { key: 'plain', label: '標準' },
+  { key: 'hard', label: 'ハードカバー風' },
+  { key: 'campus', label: 'キャンパスノート風' },
+  { key: 'leather', label: 'レザー風' }
 ];
 
 export const TEMPLATES: { key: Template; label: string }[] = [
@@ -55,6 +64,18 @@ export function fmtDate(ts: number): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+
+export function formatBytes(n: number): string {
+  if (!isFinite(n) || n <= 0) return '0 B';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+  const v = n / Math.pow(1024, i);
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${u[i]}`;
+}
+export function bytesToBlob(data: Uint8Array, type: string): Blob {
+  return new Blob([data as unknown as BlobPart], { type });
+}
+export const safeName = (s: string) => (s.trim() || 'note').replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
 
 export function blobToDataURL(blob: Blob): Promise<string> {
   return new Promise((res, rej) => {
