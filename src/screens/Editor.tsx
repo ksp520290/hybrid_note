@@ -7,6 +7,8 @@ import { ToolPalette } from '../components/ToolPalette';
 import { ImportModal } from '../components/ImportModal';
 import { SettingsModal } from '../components/SettingsModal';
 import { OcrDialog } from '../components/OcrDialog';
+import { ExportModal } from '../components/ExportModal';
+import { SearchPanel } from '../components/SearchPanel';
 
 export default function Editor({ id }: { id: string }) {
   const loading = useEditor((s) => s.loading);
@@ -14,7 +16,8 @@ export default function Editor({ id }: { id: string }) {
   const nb = useEditor((s) => s.notebook);
   const left = useEditor((s) => s.leftOpen);
   const right = useEditor((s) => s.rightOpen);
-  const [modal, setModal] = useState<null | 'import' | 'settings' | 'ocr' | 'settings-ocr'>(null);
+  const searchOpen = useEditor((s) => s.searchOpen);
+  const [modal, setModal] = useState<null | 'import' | 'settings' | 'ocr' | 'settings-ocr' | 'export'>(null);
 
   useEffect(() => {
     void useEditor.getState().open(id);
@@ -27,6 +30,7 @@ export default function Editor({ id }: { id: string }) {
       const st = useEditor.getState();
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
+      if (mod && k === 'f') { e.preventDefault(); st.set_({ searchOpen: true }); return; }
       if (mod && k === 'z') { e.preventDefault(); if (e.shiftKey) st.redo(); else st.undo(); return; }
       if (mod && k === 'y') { e.preventDefault(); st.redo(); return; }
       const t = e.target as HTMLElement;
@@ -57,12 +61,14 @@ export default function Editor({ id }: { id: string }) {
 
   return (
     <div className="flex h-full flex-col">
-      <TopBar onHome={goHome} onImport={() => setModal('import')} onSettings={() => setModal('settings')} />
+      <TopBar onHome={goHome} onImport={() => setModal('import')} onSettings={() => setModal('settings')} onExport={() => setModal('export')} />
       <div className="flex min-h-0 flex-1">
         {left && <LeftSidebar />}
         <Viewer />
         {right && <ToolPalette onOcr={() => setModal('ocr')} />}
       </div>
+      {searchOpen && <SearchPanel />}
+      {modal === 'export' && <ExportModal onClose={() => setModal(null)} />}
       {modal === 'import' && <ImportModal notebook={nb} onClose={() => setModal(null)} onCreated={(nid) => { setModal(null); location.hash = '#/note/' + nid; }} />}
       {modal === 'settings' && <SettingsModal onClose={() => setModal(null)} />}
       {modal === 'settings-ocr' && <SettingsModal initialTab="ocr" onClose={() => setModal(null)} />}
