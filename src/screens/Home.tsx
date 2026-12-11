@@ -1,50 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookPlus, Download, FileUp, HelpCircle, MoreVertical, Search, Upload } from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { ImportModal } from '../components/ImportModal';
 import { SettingsModal } from '../components/SettingsModal';
-import { createNotebook, db, deleteNotebook, duplicateNotebook, exportNotebooks, importBackup, patchNotebook, putAsset } from '../db';
-import { forgetAssetUrl, useAssetUrl } from '../lib/assets';
-import { COVERS, TEMPLATES, downloadBlob, fmtDate, makePaper, thickness, uid } from '../lib/util';
-import type { Cover, Notebook, PaperKind, Template } from '../types';
+import { Book3D } from '../components/Book3D';
+import { NotebookLookPanel } from '../components/NotebookLookPanel';
+import { createNotebook, db, deleteNotebook, duplicateNotebook, patchNotebook, putAsset } from '../db';
+import { exportBackup, importBackup } from '../lib/backup';
+import { forgetAssetUrl } from '../lib/assets';
+import { COVERS, COVER_STYLES, TEMPLATES, downloadBlob, fmtDate, makePaper, uid } from '../lib/util';
+import type { Cover, CoverStyle, Notebook, PaperKind, Template } from '../types';
 
 type Sort = 'updated' | 'created' | 'title';
 type Dialog =
   | null | { t: 'new' } | { t: 'rename'; nb: Notebook } | { t: 'cover'; nb: Notebook }
-  | { t: 'delete'; nb: Notebook } | { t: 'settings' } | { t: 'import' };
+  | { t: 'delete'; nb: Notebook } | { t: 'look'; nb: Notebook } | { t: 'settings' } | { t: 'import' };
 
-function Book3D({ nb }: { nb: Notebook }) {
-  const w = 150, h = 200;
-  const d = Math.round(thickness(nb.pageIds.length));
-  const url = useAssetUrl(nb.cover.kind === 'image' ? nb.cover.assetId : undefined);
-  const cv = COVERS[nb.cover.preset % COVERS.length];
-  const face: CSSProperties = nb.cover.kind === 'image' && url
-    ? { backgroundImage: `url(${url})`, backgroundSize: 'cover', backgroundPosition: 'center' }
-    : { background: cv.bg };
-  const light = nb.cover.kind === 'preset' && nb.cover.preset === 7;
-  return (
-    <div className="flex items-center justify-center" style={{ width: w + d + 40, height: h + 24, perspective: 900 }}>
-      <div className="relative transition-transform duration-300 group-hover:scale-105"
-        style={{ width: w, height: h, transformStyle: 'preserve-3d', transform: 'rotateY(-28deg)' }}>
-        <div className="absolute inset-0 overflow-hidden rounded-sm shadow-lg" style={{ ...face, transform: `translateZ(${d / 2}px)` }}>
-          <div className="absolute inset-y-0 left-0 w-3" style={{ background: 'linear-gradient(90deg,rgba(0,0,0,.28),rgba(255,255,255,.12) 60%,transparent)' }} />
-          {!(nb.cover.kind === 'image' && url) && (
-            <div className={`absolute inset-x-5 top-8 rounded px-2 py-2 text-center text-sm font-bold leading-tight ${light ? 'bg-white/70 text-slate-800' : 'bg-white/85 text-slate-800'}`}
-              style={{ wordBreak: 'break-all' }}>{nb.title.length > 24 ? nb.title.slice(0, 24) + '…' : nb.title}</div>
-          )}
-        </div>
-        <div className="absolute top-0.5"
-          style={{
-            height: h - 4, width: d, left: w / 2 - d / 2, transform: `rotateY(90deg) translateZ(${w / 2 - 1}px)`,
-            background: 'repeating-linear-gradient(90deg,#fff 0 1px,#d4d4d8 1px 2px)', boxShadow: 'inset 0 0 6px rgba(0,0,0,.25)'
-          }} />
-        <div className="absolute inset-0 rounded-sm" style={{ ...face, filter: 'brightness(.7)', transform: `translateZ(${-d / 2}px) rotateY(180deg)` }} />
-      </div>
-    </div>
-  );
-}
-
-function CoverPicker({ preset, setPreset, file, setFile }: { preset: number; setPreset: (n: number) => void; file: File | null; setFile: (f: File | null) => void }) {
+function CoverPicker({ preset, setPreset, file, setFile, style, setStyle }: { preset: number; setPreset: (n: number) => void; file: File | null; setFile: (f: File | null) => void; style: CoverStyle; setStyle: (s: CoverStyle) => void }) {
   return (
     <div>
       <div className="grid grid-cols-8 gap-1.5">
@@ -57,6 +29,11 @@ function CoverPicker({ preset, setPreset, file, setFile }: { preset: number; set
         <FileUp size={14} />画像を表紙にする{file && <b className="truncate text-slate-700">: {file.name}</b>}
         <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       </label>
+      <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs">
+        {COVER_STYLES.map((c) => (
+          <button key={c.key} onClick={() => setStyle(c.key)} className={`rounded-lg border py-1.5 ${style === c.key ? 'border-blue-500 bg-blue-50 font-bold' : ''}`}>{c.label}</button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -64,6 +41,7 @@ function CoverPicker({ preset, setPreset, file, setFile }: { preset: number; set
 function NewNotebookModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const [title, setTitle] = useState('');
   const [preset, setPreset] = useState(0);
+  const [cstyle, setCstyle] = useState<CoverStyle>('hard');
   const [file, setFile] = useState<File | null>(null);
   const [kind, setKind] = useState<PaperKind>('A4');
   const [fw, setFw] = useState(800);
@@ -73,8 +51,8 @@ function NewNotebookModal({ onClose, onCreated }: { onClose: () => void; onCreat
   const create = async () => {
     setBusy(true);
     const id = uid();
-    let cover: Cover = { kind: 'preset', preset };
-    if (file) cover = { kind: 'image', preset, assetId: await putAsset(id, file, file.name) };
+    let cover: Cover = { kind: 'preset', preset, style: cstyle };
+    if (file) cover = { kind: 'image', preset, style: cstyle, assetId: await putAsset(id, file, file.name) };
     const nb = await createNotebook({ id, title: title.trim() || '無題のノート', cover, paper: makePaper(kind, fw, fh), template });
     onCreated(nb.id);
   };
@@ -82,7 +60,7 @@ function NewNotebookModal({ onClose, onCreated }: { onClose: () => void; onCreat
     <Modal title="新規ノート" onClose={onClose}>
       <div className="space-y-3 text-sm">
         <div><label className="mb-1 block font-medium">タイトル</label><input className="input" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="無題のノート" /></div>
-        <div><label className="mb-1 block font-medium">表紙</label><CoverPicker preset={preset} setPreset={setPreset} file={file} setFile={setFile} /></div>
+        <div><label className="mb-1 block font-medium">表紙</label><CoverPicker preset={preset} setPreset={setPreset} file={file} setFile={setFile} style={cstyle} setStyle={setCstyle} /></div>
         <div>
           <label className="mb-1 block font-medium">用紙サイズ</label>
           <div className="flex gap-2">
@@ -120,6 +98,7 @@ export default function Home() {
   const [text, setText] = useState('');
   const [cvPreset, setCvPreset] = useState(0);
   const [cvFile, setCvFile] = useState<File | null>(null);
+  const [cvStyle, setCvStyle] = useState<CoverStyle>('plain');
   const [toast, setToast] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -139,12 +118,12 @@ export default function Home() {
 
   const open = (id: string) => { location.hash = '#/note/' + id; };
   const doExport = async (ids?: string[], name = 'hybrid-note-backup') => {
-    const blob = await exportNotebooks(ids);
-    downloadBlob(blob, `${name}-${new Date().toISOString().slice(0, 10)}.json`);
+    const { blob, ext } = await exportBackup({ ids, format: 'zip', settings: !ids });
+    downloadBlob(blob, `${name}-${new Date().toISOString().slice(0, 10)}.${ext}`);
   };
   const doImport = async (f: File | undefined) => {
     if (!f) return;
-    try { const n = await importBackup(f); await reload(); say(`${n}冊をインポートしました`); } catch (e) { say((e as Error).message); }
+    try { const n = await importBackup(f, { overwrite: false, restoreSettings: false }); await reload(); say(`${n}冊をインポートしました`); } catch (e) { say((e as Error).message); }
   };
 
   return (
@@ -153,9 +132,9 @@ export default function Home() {
         <h1 className="mr-auto text-xl font-bold text-slate-800">📚 ハイブリッドノート</h1>
         <button className="btn btn-primary" onClick={() => setDialog({ t: 'new' })}><BookPlus size={16} />新規ノート</button>
         <button className="btn btn-ghost" onClick={() => setDialog({ t: 'import' })}><FileUp size={16} />PDF/画像から作成</button>
-        <button className="btn btn-ghost" onClick={() => void doExport()} title="全ノートをJSONでバックアップ"><Download size={16} />全体エクスポート</button>
+        <button className="btn btn-ghost" onClick={() => void doExport()} title="全ノートをZIPでバックアップ"><Download size={16} />全体エクスポート</button>
         <button className="btn btn-ghost" onClick={() => fileRef.current?.click()}><Upload size={16} />インポート</button>
-        <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => { void doImport(e.target.files?.[0]); e.target.value = ''; }} />
+        <input ref={fileRef} type="file" accept=".zip,.json,application/zip,application/json" className="hidden" onChange={(e) => { void doImport(e.target.files?.[0]); e.target.value = ''; }} />
         <button className="btn btn-ghost" onClick={() => setDialog({ t: 'settings' })}><HelpCircle size={16} />設定・ヘルプ</button>
       </header>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -192,9 +171,10 @@ export default function Home() {
                     {[
                       ['開く', () => open(nb.id)],
                       ['名前変更', () => { setText(nb.title); setDialog({ t: 'rename', nb }); }],
-                      ['表紙デザイン変更', () => { setCvPreset(nb.cover.preset); setCvFile(null); setDialog({ t: 'cover', nb }); }],
+                      ['表紙デザイン変更', () => { setCvPreset(nb.cover.preset); setCvStyle(nb.cover.style ?? 'plain'); setCvFile(null); setDialog({ t: 'cover', nb }); }],
+                      ['厚み・質感の設定', () => setDialog({ t: 'look', nb })],
                       ['複製', async () => { await duplicateNotebook(nb.id); await reload(); say('複製しました'); }],
-                      ['エクスポート(JSON)', () => doExport([nb.id], nb.title)],
+                      ['エクスポート(ZIP)', () => doExport([nb.id], nb.title)],
                       ['削除', () => setDialog({ t: 'delete', nb })]
                     ].map(([label, fn]) => (
                       <button key={label as string} className={`block w-full px-3 py-2 text-left hover:bg-slate-100 ${label === '削除' ? 'text-red-600' : ''}`}
@@ -210,7 +190,17 @@ export default function Home() {
 
       {dialog?.t === 'new' && <NewNotebookModal onClose={() => setDialog(null)} onCreated={(id) => { setDialog(null); open(id); }} />}
       {dialog?.t === 'import' && <ImportModal onClose={() => setDialog(null)} onCreated={(id) => { setDialog(null); open(id); }} />}
-      {dialog?.t === 'settings' && <SettingsModal onClose={() => setDialog(null)} />}
+      {dialog?.t === 'settings' && <SettingsModal onClose={() => setDialog(null)} onDataChanged={() => void reload()} />}
+      {dialog?.t === 'look' && (
+        <Modal title="厚み・表紙の質感" onClose={() => { setDialog(null); void reload(); }}>
+          <NotebookLookPanel nb={dialog.nb} onChange={async (c) => {
+            const nb = dialog.nb;
+            await patchNotebook(nb.id, { ...(c.cover ? { cover: c.cover } : {}), ...(c.settings ? { settings: { ...nb.settings, ...c.settings } } : {}) });
+            const fresh = await db.notebooks.get(nb.id);
+            if (fresh) setDialog({ t: 'look', nb: fresh });
+          }} />
+        </Modal>
+      )}
       {dialog?.t === 'rename' && (
         <Modal title="名前変更" onClose={() => setDialog(null)}>
           <input className="input mb-3" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
@@ -219,11 +209,11 @@ export default function Home() {
       )}
       {dialog?.t === 'cover' && (
         <Modal title="表紙デザイン変更" onClose={() => setDialog(null)}>
-          <CoverPicker preset={cvPreset} setPreset={setCvPreset} file={cvFile} setFile={setCvFile} />
+          <CoverPicker preset={cvPreset} setPreset={setCvPreset} file={cvFile} setFile={setCvFile} style={cvStyle} setStyle={setCvStyle} />
           <button className="btn btn-primary mt-4 w-full" onClick={async () => {
             const nb = dialog.nb;
-            let cover: Cover = { kind: 'preset', preset: cvPreset };
-            if (cvFile) cover = { kind: 'image', preset: cvPreset, assetId: await putAsset(nb.id, cvFile, cvFile.name) };
+            let cover: Cover = { kind: 'preset', preset: cvPreset, style: cvStyle };
+            if (cvFile) cover = { kind: 'image', preset: cvPreset, style: cvStyle, assetId: await putAsset(nb.id, cvFile, cvFile.name) };
             if (nb.cover.assetId && nb.cover.assetId !== cover.assetId) { await db.assets.delete(nb.cover.assetId); forgetAssetUrl(nb.cover.assetId); }
             await db.notebooks.update(nb.id, { cover });
             setDialog(null); await reload();
