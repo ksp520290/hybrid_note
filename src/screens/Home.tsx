@@ -77,7 +77,7 @@ function NewNotebookModal({ onClose, onCreated }: { onClose: () => void; onCreat
         </div>
         <div>
           <label className="mb-1 block font-medium">初期背景</label>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             {TEMPLATES.map((t) => (
               <button key={t.key} onClick={() => setTemplate(t.key)} className={`rounded-lg border py-1.5 ${template === t.key ? 'border-blue-500 bg-blue-50 font-bold' : ''}`}>{t.label}</button>
             ))}

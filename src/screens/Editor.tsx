@@ -4,6 +4,7 @@ import { TopBar } from '../components/TopBar';
 import { LeftSidebar } from '../components/LeftSidebar';
 import { Viewer } from '../components/Viewer';
 import { ToolPalette } from '../components/ToolPalette';
+import { FloatingToolbar } from '../components/FloatingToolbar';
 import { ImportModal } from '../components/ImportModal';
 import { SettingsModal } from '../components/SettingsModal';
 import { OcrDialog } from '../components/OcrDialog';
@@ -64,8 +65,11 @@ export default function Editor({ id }: { id: string }) {
       <TopBar onHome={goHome} onImport={() => setModal('import')} onSettings={() => setModal('settings')} onExport={() => setModal('export')} />
       <div className="flex min-h-0 flex-1">
         {left && <LeftSidebar />}
-        <Viewer />
-        {right && <ToolPalette onOcr={() => setModal('ocr')} />}
+        <div className="relative flex min-w-0 flex-1">
+          <Viewer />
+          <FloatingToolbar onOcr={() => setModal('ocr')} />
+        </div>
+        {right && <ToolPalette />}
       </div>
       {searchOpen && <SearchPanel />}
       {modal === 'export' && <ExportModal onClose={() => setModal(null)} />}
