@@ -47,6 +47,7 @@ export const COVER_STYLES: { key: CoverStyle; label: string }[] = [
 export const TEMPLATES: { key: Template; label: string }[] = [
   { key: 'blank', label: '白紙' },
   { key: 'ruled', label: '横罫線' },
+  { key: 'ruledDot', label: 'ドット罫線' },
   { key: 'grid', label: '方眼' },
   { key: 'dot', label: 'ドット' }
 ];

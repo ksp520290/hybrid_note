@@ -10,6 +10,11 @@ function drawTemplate(ctx: CanvasRenderingContext2D, t: Template, W: number, H: 
     for (let y = 23; y < H; y += 32) ctx.fillRect(0, y, W, 1);
     ctx.fillStyle = '#f0a8a8';
     ctx.fillRect(72, 0, 1, H);
+  } else if (t === 'ruledDot') {
+    ctx.fillStyle = '#9aa5b5';
+    for (let y = 21; y < H; y += 32) ctx.fillRect(0, y, W, 1);
+    ctx.fillStyle = '#1f2937';
+    for (let y = 21.5; y < H; y += 32) for (let x = 16; x < W; x += 32) { ctx.beginPath(); ctx.arc(x, y, 1.6, 0, Math.PI * 2); ctx.fill(); }
   } else if (t === 'grid') {
     ctx.fillStyle = '#d5deea';
     for (let x = 0; x < W; x += 24) ctx.fillRect(x, 0, 1, H);
