@@ -1,6 +1,6 @@
 // ===== データ型定義 (IndexedDBスキーマと共通) =====
 
-export type Template = 'blank' | 'ruled' | 'grid' | 'dot';
+export type Template = 'blank' | 'ruled' | 'ruledDot' | 'grid' | 'dot';
 export type PaperKind = 'A4' | 'B5' | 'free';
 export interface Paper { kind: PaperKind; width: number; height: number }
 export type FontKey = 'gothic' | 'mincho' | 'mono' | 'hand';
