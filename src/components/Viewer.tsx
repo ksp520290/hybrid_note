@@ -73,6 +73,14 @@ export function Viewer() {
   const g = useRef({ mode: 'none' as 'none' | 'pan' | 'pinch', sx: 0, sy: 0, sl: 0, st: 0, d0: 1, z0: 1, moved: 0, t0: 0, pid: -1 });
   const lastTap = useRef({ t: 0, x: 0, y: 0 });
 
+  const backToPen = () => useEditor.getState().set_({ tool: 'pen', selection: { pageId: null, strokeIds: [], region: null, textId: null }, adjustMode: false });
+  const onDouble = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (toolRef.current !== 'text') return;
+    const t = e.target as HTMLElement;
+    if (t.closest('[data-page-id],[data-nopan],textarea,input,button')) return;
+    backToPen();
+  };
+
   const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = ref.current!;
     const tgt = e.target as HTMLElement;
@@ -124,6 +132,9 @@ export function Viewer() {
           const r = pageEl.getBoundingClientRect();
           const sc = Number(pageEl.dataset.scale) || 1;
           useEditor.getState().addTextAt(pageEl.dataset.pageId!, (e.clientX - r.left) / sc, (e.clientY - r.top) / sc);
+        } else if (!pageEl && toolRef.current === 'text') {
+          // テキストツール中に紙の外側(サイド)をダブルタップ → ペンに戻る
+          backToPen();
         }
         lastTap.current = { t: 0, x: 0, y: 0 };
       } else lastTap.current = { t: now, x: e.clientX, y: e.clientY };
@@ -181,7 +192,7 @@ export function Viewer() {
         ref={ref}
         className="no-select absolute inset-0 flex overflow-auto"
         style={{ touchAction: 'none', cursor: tool === 'hand' ? 'grab' : undefined }}
-        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+        onDoubleClick={onDouble} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
       >
         <div className="m-auto flex-none p-4">
           <div className="relative flex items-start gap-4">

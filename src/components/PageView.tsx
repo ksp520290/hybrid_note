@@ -14,6 +14,12 @@ function templateStyle(t: Template): React.CSSProperties {
         backgroundImage: 'linear-gradient(to bottom, transparent 31px, #bfd0e6 31px, #bfd0e6 32px)',
         backgroundSize: '100% 32px', backgroundPosition: '0 56px'
       };
+    case 'ruledDot':
+      // 細い横罫線 + 罫線上に等間隔で並ぶ黒いドット (罫線は 32px 間隔、ドットも 32px 間隔)
+      return {
+        backgroundImage: 'radial-gradient(circle at 16px 29.5px, #1f2937 1.6px, transparent 2.1px), linear-gradient(to bottom, transparent 29px, #9aa5b5 29px, #9aa5b5 30px, transparent 30px)',
+        backgroundSize: '32px 32px, 100% 32px', backgroundPosition: '0 56px, 0 56px'
+      };
     case 'grid':
       return {
         backgroundImage: 'linear-gradient(#d5deea 1px, transparent 1px), linear-gradient(90deg, #d5deea 1px, transparent 1px)',
