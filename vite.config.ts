@@ -37,7 +37,9 @@ export default defineConfig({
         globPatterns: ['**/*.{js,mjs,css,html,svg,png,ico,webmanifest}'],
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
         navigateFallback: 'index.html',
-        cleanupOutdatedCaches: true
+        cleanupOutdatedCaches: true,
+        // 復習通知(Periodic Background Sync / notificationclick)の処理を追加で読み込む
+        importScripts: ['review-sw.js']
       }
     })
   ],
