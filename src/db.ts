@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import type { AssetRec, Background, Bundle, Cover, Notebook, Page, Paper, Template } from './types';
+import type { AssetRec, Background, Bundle, Cover, Flashcard, Notebook, Page, Paper, Template } from './types';
 import { defaultToc } from './lib/toc';
 import { uid } from './lib/util';
 
@@ -8,6 +8,7 @@ class NoteDB extends Dexie {
   pages!: Table<Page, string>;
   assets!: Table<AssetRec, string>;
   settings!: Table<{ key: string; value: unknown }, string>;
+  cards!: Table<Flashcard, string>;
   constructor() {
     super('hybrid-note');
     this.version(1).stores({
@@ -15,6 +16,14 @@ class NoteDB extends Dexie {
       pages: 'id,notebookId',
       assets: 'id,notebookId',
       settings: 'key'
+    });
+    // v2: フラッシュカード(間隔反復)。public/review-sw.js がこの構造(cards の due インデックス)を直接読むので変更時は合わせること
+    this.version(2).stores({
+      notebooks: 'id,updatedAt,createdAt,title',
+      pages: 'id,notebookId',
+      assets: 'id,notebookId',
+      settings: 'key',
+      cards: 'id,notebookId,due'
     });
   }
 }
@@ -64,9 +73,10 @@ export async function createNotebook(o: NewNotebookOpts): Promise<Notebook> {
 }
 
 export async function deleteNotebook(id: string) {
-  await db.transaction('rw', db.notebooks, db.pages, db.assets, async () => {
+  await db.transaction('rw', db.notebooks, db.pages, db.assets, db.cards, async () => {
     await db.pages.where('notebookId').equals(id).delete();
     await db.assets.where('notebookId').equals(id).delete();
+    await db.cards.where('notebookId').equals(id).delete();
     await db.notebooks.delete(id);
   });
 }
@@ -80,7 +90,8 @@ export async function loadBundle(id: string): Promise<Bundle | null> {
   if (!notebook) return null;
   const pages = await db.pages.where('notebookId').equals(id).toArray();
   const assets = await db.assets.where('notebookId').equals(id).toArray();
-  return { notebook, pages, assets };
+  const cards = await db.cards.where('notebookId').equals(id).toArray();
+  return { notebook, pages, assets, cards };
 }
 
 /** バンドルのID(ノート/ページ/アセット)を全て振り直す(複製・インポート用) */
@@ -105,13 +116,15 @@ export function remapBundle(b: Bundle): Bundle {
     ...b.notebook, id: nid, cover, settings,
     pageIds: b.notebook.pageIds.map((x) => pmap.get(x)).filter((x): x is string => !!x)
   };
-  return { notebook, pages, assets };
+  const cards = (b.cards ?? []).map((c) => ({ ...c, id: uid(), notebookId: nid, pageId: c.pageId ? pmap.get(c.pageId) : undefined }));
+  return { notebook, pages, assets, cards };
 }
 
 export async function saveBundle(b: Bundle) {
-  await db.transaction('rw', db.notebooks, db.pages, db.assets, async () => {
+  await db.transaction('rw', db.notebooks, db.pages, db.assets, db.cards, async () => {
     await db.assets.bulkPut(b.assets);
     await db.pages.bulkPut(b.pages);
+    if (b.cards?.length) await db.cards.bulkPut(b.cards);
     await db.notebooks.put(b.notebook);
   });
 }

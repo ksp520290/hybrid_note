@@ -16,3 +16,13 @@ body {
 .btn-ghost { @apply bg-white text-slate-700 border border-slate-300 hover:bg-slate-100 disabled:opacity-50; }
 .btn-danger { @apply bg-red-600 text-white hover:bg-red-700; }
 .input { @apply w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500; }
+
+/* 復習すべきノートの周囲を淡く光らせる */
+@keyframes review-glow {
+  0%, 100% { box-shadow: 0 0 10px 2px rgba(250, 204, 21, 0.35); }
+  50% { box-shadow: 0 0 24px 7px rgba(250, 204, 21, 0.6); }
+}
+.review-glow { animation: review-glow 2.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .review-glow { animation: none; box-shadow: 0 0 18px 5px rgba(250, 204, 21, 0.5); }
+}
