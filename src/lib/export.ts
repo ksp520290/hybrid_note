@@ -26,7 +26,7 @@ function drawTemplate(ctx: CanvasRenderingContext2D, t: Template, W: number, H: 
 }
 
 /** textarea の折り返し(英単語は単語単位・日本語は文字単位)に近い折り返し */
-function wrapText(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
+export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
   const out: string[] = [];
   const w = (s: string) => ctx.measureText(s).width;
   for (const para of text.split('\n')) {
@@ -47,7 +47,7 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, maxW: number): st
 }
 
 /** 3層(背景→テキスト→手書き)を1枚のCanvasへ合成する。元データ(IndexedDB)には一切触れない。 */
-export async function renderPageCanvas(page: Page, nb: Notebook, scale: number): Promise<HTMLCanvasElement> {
+export async function renderPageCanvas(page: Page, nb: Notebook, scale: number, withTapes = false): Promise<HTMLCanvasElement> {
   const { width: W, height: H } = nb.paper;
   const s = Math.min(scale, Math.sqrt(12e6 / (W * H))); // iOS等のCanvas面積上限対策
   const canvas = document.createElement('canvas');
@@ -94,20 +94,23 @@ export async function renderPageCanvas(page: Page, nb: Notebook, scale: number):
 
   // 第3層: ベクター手書き
   for (const st of page.strokes) drawStroke(ctx, st);
+
+  // 暗記用: マスキングテープを隠した状態で重ねる(オプション)
+  if (withTapes) for (const tp of page.tapes ?? []) { ctx.fillStyle = tp.color; ctx.fillRect(tp.x, tp.y, tp.w, tp.h); }
   return canvas;
 }
 
 const toBlob = (c: HTMLCanvasElement, type: string, q?: number) =>
   new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('画像の生成に失敗しました'))), type, q));
 
-export async function exportPagePng(page: Page, nb: Notebook, scale = 2): Promise<Blob> {
-  const c = await renderPageCanvas(page, nb, scale);
+export async function exportPagePng(page: Page, nb: Notebook, scale = 2, withTapes = false): Promise<Blob> {
+  const c = await renderPageCanvas(page, nb, scale, withTapes);
   const b = await toBlob(c, 'image/png');
   c.width = c.height = 0;
   return b;
 }
 
-export interface PdfOpts { scale: number; onProgress?: (done: number, total: number) => void; signal?: AbortSignal }
+export interface PdfOpts { scale: number; withTapes?: boolean; onProgress?: (done: number, total: number) => void; signal?: AbortSignal }
 
 /** 3層合成PDF。ページごとに合成画像をPDFページへ埋め込む(pdf-lib) */
 export async function exportPdf(nb: Notebook, pages: Record<string, Page>, ids: string[], o: PdfOpts): Promise<Blob> {
@@ -120,7 +123,7 @@ export async function exportPdf(nb: Notebook, pages: Record<string, Page>, ids: 
     if (o.signal?.aborted) throw new DOMException('中止しました', 'AbortError');
     const page = pages[id];
     if (!page) continue;
-    const c = await renderPageCanvas(page, nb, o.scale);
+    const c = await renderPageCanvas(page, nb, o.scale, o.withTapes);
     const jpg = page.background.kind === 'image';
     const blob = await toBlob(c, jpg ? 'image/jpeg' : 'image/png', 0.92);
     c.width = c.height = 0;

@@ -1,13 +1,16 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { db, deleteNotebook, loadBundle, remapBundle, saveBundle, setSetting } from '../db';
-import type { AssetRec, Bundle, Notebook, Page } from '../types';
+import type { AssetRec, Bundle, Flashcard, Notebook, Page } from '../types';
 import { blobToDataURL, bytesToBlob, dataURLToBlob } from './util';
 import { usePrefs } from '../store/prefs';
 
 /** バックアップに含めるアプリ設定(APIキーは安全のため含めない) */
-const SETTING_KEYS = ['flipEnabled', 'flipSpeed', 'geminiModel'];
+const SETTING_KEYS = [
+  'flipEnabled', 'flipSpeed', 'geminiModel',
+  'touchDraw', 'shapeSnap', 'scrubErase', 'tbHidden', 'penBindings', 'penPreset', 'elements', 'reviewNotify', 'accOpen', 'features'
+];
 
-interface ZipItem { notebook: Notebook; pages: Page[]; assets: { id: string; name: string; mime: string; file: string }[] }
+interface ZipItem { notebook: Notebook; pages: Page[]; cards?: Flashcard[]; assets: { id: string; name: string; mime: string; file: string }[] }
 
 async function collectSettings() {
   const out: { key: string; value: unknown }[] = [];
@@ -26,7 +29,7 @@ export async function exportBackup(o: { ids?: string[]; format: 'zip' | 'json'; 
       if (!b) continue;
       const assets = [];
       for (const a of b.assets) assets.push({ id: a.id, name: a.name, mime: a.mime, data: await blobToDataURL(a.blob) });
-      notebooks.push({ notebook: b.notebook, pages: b.pages, assets });
+      notebooks.push({ notebook: b.notebook, pages: b.pages, cards: b.cards ?? [], assets });
     }
     const json = JSON.stringify({ app: 'hybrid-note', schemaVersion: 1, exportedAt: Date.now(), settings, notebooks });
     return { blob: new Blob([json], { type: 'application/json' }), ext: 'json' };
@@ -42,7 +45,7 @@ export async function exportBackup(o: { ids?: string[]; format: 'zip' | 'json'; 
       files[file] = [new Uint8Array(await a.blob.arrayBuffer()), { level: 0 }]; // 画像/PDFは既に圧縮済み
       metas.push({ id: a.id, name: a.name, mime: a.mime, file });
     }
-    items.push({ notebook: b.notebook, pages: b.pages, assets: metas });
+    items.push({ notebook: b.notebook, pages: b.pages, cards: b.cards ?? [], assets: metas });
   }
   const manifest = { app: 'hybrid-note', format: 'zip', schemaVersion: 2, exportedAt: Date.now(), settings, notebooks: items };
   files['manifest.json'] = [strToU8(JSON.stringify(manifest)), { level: 6 }];
@@ -76,7 +79,7 @@ export async function importBackup(file: File, o: { overwrite: boolean; restoreS
       } else blob = await dataURLToBlob(a.data);
       assets.push({ id: a.id, notebookId: nid, name: a.name, mime: a.mime, blob });
     }
-    let b: Bundle = { notebook: item.notebook, pages: item.pages ?? [], assets };
+    let b: Bundle = { notebook: item.notebook, pages: item.pages ?? [], assets, cards: Array.isArray(item.cards) ? item.cards : [] };
     if (o.overwrite) await deleteNotebook(nid);
     else b = remapBundle(b);
     b.notebook = { ...b.notebook, updatedAt: Date.now() };
