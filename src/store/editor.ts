@@ -1,10 +1,19 @@
 import { create } from 'zustand';
 import { db } from '../db';
-import type { Align, Background, Cover, FontKey, Notebook, NotebookSettings, Page, Stroke, Template, TextBox, TocSettings } from '../types';
+import type { Align, Background, Cover, FontKey, Notebook, NotebookSettings, Page, Stroke, Tape, Template, TextBox, TocSettings } from '../types';
 import { clamp, uid } from '../lib/util';
 import { defaultToc, isTocPage } from '../lib/toc';
+import { applyOps, diffDocs, resetStamps, type NbLike, type Op } from '../lib/syncOps';
+import { buildAutoTapes, getRedSources } from '../lib/redMask';
+import { captureElement, instantiateElement } from '../lib/elements';
+import { useElements } from './elements';
+import { usePrefs } from './prefs';
+import { toolEnabled } from '../lib/features';
 
-export type Tool = 'pen' | 'marker' | 'eraser' | 'select' | 'text' | 'hand';
+export type Tool = 'pen' | 'marker' | 'eraser' | 'select' | 'text' | 'hand' | 'stamp' | 'tape' | 'laser';
+/** 編集の対象レイヤー: all=テキストと手書きの両方 / text=テキストのみ / ink=手書きのみ */
+export type LayerTarget = 'all' | 'text' | 'ink';
+const INK_TOOLS: Tool[] = ['pen', 'marker', 'eraser', 'select', 'stamp'];
 export interface TextDefaults {
   fontSize: number; color: string; fontFamily: FontKey;
   bold: boolean; italic: boolean; underline: boolean; align: Align;
@@ -21,6 +30,13 @@ interface Snap { pageIds: string[]; pages: Record<string, Page | null> }
 interface Patch { before: Snap; after: Snap; key?: string; t: number }
 
 export const EMPTY_SEL: Selection = { pageId: null, strokeIds: [], region: null, textId: null };
+
+// ---- 複数端末同期との連携 (lib/sync.ts が登録する) ----
+type Emitter = (notebookId: string, ops: Op[]) => void;
+let emitter: Emitter | null = null;
+export const setSyncEmitter = (fn: Emitter | null) => { emitter = fn; };
+export const isSyncActive = () => emitter !== null;
+const nbLike = (n: Notebook): NbLike => ({ title: n.title, settings: n.settings, template: n.template });
 
 // ---- 自動保存の内部状態 ----
 const dirty = new Set<string>();
@@ -58,6 +74,19 @@ interface EditorState {
   rightOpen: boolean;
   searchOpen: boolean;
   highlight: { pageId: string; textId?: string; t: number } | null;
+  // ---- 追加: レイヤー / プレゼン / テープ / トースト ----
+  layer: LayerTarget;
+  showText: boolean;
+  showInk: boolean;
+  prevTool: Tool;
+  tapeMode: 'add' | 'erase';
+  tapeColor: string;
+  /** 一時的に表示(テープを外した)状態のテープID。保存はしない */
+  openTapes: Record<string, true>;
+  presenting: boolean;
+  toast: string | null;
+  /** 長押しメニュー(エレメント登録)の表示位置。null=非表示 */
+  elementMenu: { x: number; y: number } | null;
 
   open(id: string): Promise<void>;
   close(): Promise<void>;
@@ -88,6 +117,24 @@ interface EditorState {
   patchToc(fn: (t: TocSettings) => TocSettings): void;
   patchCover(cover: Cover): void;
   setTocPage(on: boolean): void;
+  // ---- 追加 ----
+  setTool(t: Tool): void;
+  setLayer(l: LayerTarget): void;
+  say(msg: string): void;
+  recolorSelected(color: string): void;
+  replaceStrokesWithText(pageId: string, strokeIds: string[], text: string, region: { x: number; y: number; w: number; h: number }): void;
+  addTape(pageId: string, r: { x: number; y: number; w: number; h: number }): void;
+  removeTape(pageId: string, id: string): void;
+  toggleTape(id: string): void;
+  setAllTapes(open: boolean): void;
+  maskRed(scope: 'page' | 'all'): number;
+  clearAutoTapes(scope: 'page' | 'all'): number;
+  placeElement(pageId: string, x: number, y: number): void;
+  registerSelectionAsElement(name?: string): boolean;
+  startPresent(): void;
+  stopPresent(): void;
+  /** 他の端末から届いた操作を取り込む(Undo履歴には積まない)。手元に無い背景アセットIDを返す */
+  applyRemote(ops: Op[]): string[];
 }
 
 export const useEditor = create<EditorState>((set, get) => {
@@ -96,7 +143,38 @@ export const useEditor = create<EditorState>((set, get) => {
     timer = window.setTimeout(() => { void get().flush(); }, SAVE_DELAY);
   };
 
-  const applySnap = (snap: Snap) => {
+  const emit = (prev: Doc, next: Doc, a?: Notebook, b?: Notebook) => {
+    if (!emitter) return;
+    const nb = get().notebook;
+    if (!nb) return;
+    const ops = diffDocs(prev, next, a ? nbLike(a) : undefined, b ? nbLike(b) : undefined);
+    if (ops.length) emitter(nb.id, ops);
+  };
+
+  /** 同期中のUndo/Redo: 他端末の編集を巻き戻さないよう、「その操作が変えた分」だけを要素単位で逆適用する */
+  const applySnapDelta = (from: Snap, to: Snap) => {
+    const s = get();
+    if (!s.notebook) return;
+    const strip = (sn: Snap): Doc => {
+      const pages: Record<string, Page> = {};
+      for (const id of Object.keys(sn.pages)) { const p = sn.pages[id]; if (p) pages[id] = p; }
+      return { pageIds: sn.pageIds, pages };
+    };
+    const ops = diffDocs(strip(from), strip(to));
+    if (!ops.length) return;
+    const r = applyOps({ pageIds: s.notebook.pageIds, pages: s.pages }, nbLike(s.notebook), ops, true);
+    r.changed.forEach((id) => dirty.add(id));
+    metaDirty = true;
+    set({
+      pages: r.doc.pages, notebook: { ...s.notebook, pageIds: r.doc.pageIds },
+      current: clamp(s.current, 0, Math.max(0, r.doc.pageIds.length - 1)), selection: EMPTY_SEL, saveStatus: 'dirty'
+    });
+    schedule();
+    if (emitter) emitter(s.notebook.id, ops);
+  };
+
+  const applySnap = (snap: Snap, from?: Snap) => {
+    if (emitter && from) { applySnapDelta(from, snap); return; }
     const s = get();
     if (!s.notebook) return;
     const pages = { ...s.pages };
@@ -128,6 +206,8 @@ export const useEditor = create<EditorState>((set, get) => {
     adjustMode: false,
     selection: EMPTY_SEL, focusTextId: null,
     leftOpen: true, rightOpen: true, searchOpen: false, highlight: null,
+    layer: 'all', showText: true, showInk: true, prevTool: 'pen',
+    tapeMode: 'add', tapeColor: '#fde047', openTapes: {}, presenting: false, toast: null, elementMenu: null,
 
     async open(id) {
       set({ loading: true, error: null });
@@ -144,10 +224,11 @@ export const useEditor = create<EditorState>((set, get) => {
           pages[p.id] = p; ids = [p.id];
           dirty.add(p.id); metaDirty = true;
         }
+        resetStamps();
         set({
           notebook: { ...nb, pageIds: ids }, pages, loading: false, current: 0,
           undoStack: [], redoStack: [], selection: EMPTY_SEL, adjustMode: false,
-          saveStatus: dirty.size ? 'dirty' : 'saved'
+          saveStatus: dirty.size ? 'dirty' : 'saved', openTapes: {}, presenting: false, layer: 'all', showText: true, showInk: true
         });
         if (dirty.size) schedule();
       } catch (e) {
@@ -233,6 +314,7 @@ export const useEditor = create<EditorState>((set, get) => {
         current: clamp(s.current, 0, Math.max(0, next.pageIds.length - 1))
       });
       schedule();
+      emit(cur, next);
     },
 
     undo() {
@@ -240,14 +322,14 @@ export const useEditor = create<EditorState>((set, get) => {
       const p = s.undoStack[s.undoStack.length - 1];
       if (!p) return;
       set({ undoStack: s.undoStack.slice(0, -1), redoStack: [...s.redoStack, p] });
-      applySnap(p.before);
+      applySnap(p.before, p.after);
     },
     redo() {
       const s = get();
       const p = s.redoStack[s.redoStack.length - 1];
       if (!p) return;
       set({ redoStack: s.redoStack.slice(0, -1), undoStack: [...s.undoStack, p] });
-      applySnap(p.after);
+      applySnap(p.after, p.before);
     },
 
     set_(p) { set(p as Partial<EditorState>); },
@@ -290,7 +372,7 @@ export const useEditor = create<EditorState>((set, get) => {
         h: Math.round(d.fontSize * 1.4 * lines + 10), text, ...d
       };
       s.updatePage(pageId, (p) => ({ ...p, texts: [...p.texts, tb] }));
-      set({ selection: { ...EMPTY_SEL, pageId, textId: tb.id }, focusTextId: tb.id, tool: 'text' });
+      set({ selection: { ...EMPTY_SEL, pageId, textId: tb.id }, focusTextId: tb.id, tool: 'text', layer: s.layer === 'ink' ? 'all' : s.layer });
       return tb.id;
     },
     updateText(pageId, id, patch, key) {
@@ -318,7 +400,12 @@ export const useEditor = create<EditorState>((set, get) => {
       });
       if (scope === 'all') {
         const nb = get().notebook;
-        if (nb) { set({ notebook: { ...nb, template: t } }); metaDirty = true; schedule(); }
+        if (nb) {
+          const next = { ...nb, template: t };
+          set({ notebook: next }); metaDirty = true; schedule();
+          const doc = { pageIds: next.pageIds, pages: get().pages };
+          emit(doc, doc, nb, next);
+        }
       }
     },
 
@@ -340,7 +427,13 @@ export const useEditor = create<EditorState>((set, get) => {
       const nb = s.notebook;
       if (!src || !nb) return;
       if (isTocPage(src)) return; // 目次ページは1つだけ
-      const copy: Page = { ...src, id: uid() };
+      // 要素IDはノート内で一意に保つ(複数端末の同期が要素IDで判定するため、複製時は振り直す)
+      const copy: Page = {
+        ...src, id: uid(),
+        texts: src.texts.map((t) => ({ ...t, id: uid() })),
+        strokes: src.strokes.map((x) => ({ ...x, id: uid() })),
+        ...(src.tapes ? { tapes: src.tapes.map((t) => ({ ...t, id: uid() })) } : {})
+      };
       const i = nb.pageIds.indexOf(id);
       s.commit((d) => ({
         pageIds: [...d.pageIds.slice(0, i + 1), copy.id, ...d.pageIds.slice(i + 1)],
@@ -401,9 +494,12 @@ export const useEditor = create<EditorState>((set, get) => {
     patchSettings(fn) {
       const nb = get().notebook;
       if (!nb) return;
-      set({ notebook: { ...nb, settings: fn({ ...(nb.settings ?? {}) }) }, saveStatus: 'dirty' });
+      const next = { ...nb, settings: fn({ ...(nb.settings ?? {}) }) };
+      set({ notebook: next, saveStatus: 'dirty' });
       metaDirty = true;
       schedule();
+      const doc = { pageIds: next.pageIds, pages: get().pages };
+      emit(doc, doc, nb, next);
     },
     patchToc(fn) {
       get().patchSettings((st) => ({ ...st, toc: fn(st.toc ?? defaultToc()) }));
@@ -431,6 +527,177 @@ export const useEditor = create<EditorState>((set, get) => {
           return { pageIds: d.pageIds.filter((x) => x !== tocId), pages };
         });
       }
+    },
+
+    // ================= レイヤー / ツール =================
+    setTool(t) {
+      const s = get();
+      if (!toolEnabled(t, usePrefs.getState().features)) return; // OFFにした機能のツールには切り替えない
+      const inkOk = s.layer !== 'text', textOk = s.layer !== 'ink';
+      let layer = s.layer;
+      if (t === 'text' && !textOk) layer = 'all';
+      if (INK_TOOLS.includes(t) && !inkOk) layer = 'all';
+      set({ tool: t, layer, prevTool: s.tool !== t ? s.tool : s.prevTool, selection: EMPTY_SEL, adjustMode: false });
+    },
+    setLayer(l) {
+      const s = get();
+      let tool = s.tool;
+      if (l === 'text' && INK_TOOLS.includes(tool)) tool = 'text';
+      if (l === 'ink' && tool === 'text') tool = 'pen';
+      set({ layer: l, tool, prevTool: tool !== s.tool ? s.tool : s.prevTool, selection: EMPTY_SEL, showText: l === 'text' ? true : s.showText, showInk: l === 'ink' ? true : s.showInk });
+    },
+    say(msg) {
+      set({ toast: msg });
+      window.setTimeout(() => { if (get().toast === msg) set({ toast: null }); }, 2800);
+    },
+
+    // ================= なげなわ: 色変更 / テキスト変換 =================
+    recolorSelected(color) {
+      const sel = get().selection;
+      if (!sel.pageId || !sel.strokeIds.length) return;
+      const ids = new Set(sel.strokeIds);
+      get().updatePage(sel.pageId, (p) => ({ ...p, strokes: p.strokes.map((x) => (ids.has(x.id) ? { ...x, color } : x)) }), 'recolor-' + sel.pageId);
+    },
+    replaceStrokesWithText(pageId, strokeIds, text, region) {
+      const s = get();
+      const nb = s.notebook;
+      if (!nb || !s.pages[pageId]) return;
+      const d = s.textDefaults;
+      const W = nb.paper.width;
+      const x = clamp(region.x, 0, Math.max(0, W - 80));
+      const w = Math.max(120, Math.min(W - x - 4, Math.max(region.w, 240)));
+      const lines = Math.max(1, text.split('\n').length);
+      const tb: TextBox = { id: uid(), x, y: Math.max(0, region.y), w, h: Math.round(d.fontSize * 1.4 * lines + 10), text, ...d };
+      const ids = new Set(strokeIds);
+      s.updatePage(pageId, (p) => ({ ...p, strokes: p.strokes.filter((x2) => !ids.has(x2.id)), texts: [...p.texts, tb] }));
+      set({ selection: { ...EMPTY_SEL, pageId, textId: tb.id }, tool: 'text', layer: get().layer === 'ink' ? 'all' : get().layer });
+    },
+
+    // ================= マスキングテープ =================
+    addTape(pageId, r) {
+      const t: Tape = { id: uid(), x: r.x, y: r.y, w: r.w, h: r.h, color: get().tapeColor };
+      get().updatePage(pageId, (p) => ({ ...p, tapes: [...(p.tapes ?? []), t] }));
+    },
+    removeTape(pageId, id) {
+      get().updatePage(pageId, (p) => ({ ...p, tapes: (p.tapes ?? []).filter((t) => t.id !== id) }));
+      const o = { ...get().openTapes };
+      delete o[id];
+      set({ openTapes: o });
+    },
+    toggleTape(id) {
+      const o = { ...get().openTapes };
+      if (o[id]) delete o[id]; else o[id] = true;
+      set({ openTapes: o });
+    },
+    setAllTapes(open) {
+      const s = get();
+      if (!open) { set({ openTapes: {} }); return; }
+      const o: Record<string, true> = {};
+      for (const id of s.notebook?.pageIds ?? []) for (const t of s.pages[id]?.tapes ?? []) o[t.id] = true;
+      set({ openTapes: o });
+    },
+    maskRed(scope) {
+      const s = get();
+      const nb = s.notebook;
+      if (!nb) return 0;
+      const sources = getRedSources(nb);
+      const start = s.viewMode === 'spread' ? s.current - (s.current % 2) : s.current;
+      const targets = scope === 'all' ? nb.pageIds : (s.viewMode === 'spread' ? [nb.pageIds[start], nb.pageIds[start + 1]] : [nb.pageIds[s.current]]).filter(Boolean);
+      let count = 0;
+      s.commit((d) => {
+        const pages = { ...d.pages };
+        for (const id of targets) {
+          const p = pages[id];
+          if (!p || isTocPage(p)) continue;
+          const tapes = buildAutoTapes(p, sources);
+          const nAuto = tapes.filter((t) => t.auto).length;
+          const hadAuto = (p.tapes ?? []).some((t) => t.auto);
+          count += nAuto;
+          if (!nAuto && !hadAuto) continue;
+          pages[id] = { ...p, tapes };
+        }
+        return { pageIds: d.pageIds, pages };
+      });
+      set({ openTapes: {} });
+      return count;
+    },
+    clearAutoTapes(scope) {
+      const s = get();
+      const nb = s.notebook;
+      if (!nb) return 0;
+      const start = s.viewMode === 'spread' ? s.current - (s.current % 2) : s.current;
+      const targets = scope === 'all' ? nb.pageIds : (s.viewMode === 'spread' ? [nb.pageIds[start], nb.pageIds[start + 1]] : [nb.pageIds[s.current]]).filter(Boolean);
+      let count = 0;
+      s.commit((d) => {
+        const pages = { ...d.pages };
+        for (const id of targets) {
+          const p = pages[id];
+          if (!p?.tapes?.some((t) => t.auto)) continue;
+          count += p.tapes.filter((t) => t.auto).length;
+          pages[id] = { ...p, tapes: p.tapes.filter((t) => !t.auto) };
+        }
+        return { pageIds: d.pageIds, pages };
+      });
+      return count;
+    },
+
+    // ================= エレメント(スタンプ) =================
+    placeElement(pageId, x, y) {
+      const s = get();
+      const nb = s.notebook;
+      if (!nb || !s.pages[pageId]) return;
+      const el = useElements.getState().all().find((e) => e.id === useElements.getState().selectedId);
+      if (!el) return;
+      const size = Math.round(Math.min(nb.paper.width, nb.paper.height) * 0.18);
+      const { strokes, texts } = instantiateElement(el, x, y, size, s.colors.pen, s.widths.pen);
+      s.updatePage(pageId, (p) => ({ ...p, strokes: [...p.strokes, ...strokes], texts: [...p.texts, ...texts] }));
+    },
+    registerSelectionAsElement(name) {
+      const s = get();
+      const sel = s.selection;
+      const page = sel.pageId ? s.pages[sel.pageId] : undefined;
+      if (!page) return false;
+      const ids = new Set(sel.strokeIds);
+      const strokes = page.strokes.filter((x) => ids.has(x.id));
+      const texts = sel.textId ? page.texts.filter((t) => t.id === sel.textId) : [];
+      const el = captureElement(name?.trim() || `スタンプ${useElements.getState().user.length + 1}`, strokes, texts);
+      if (!el) return false;
+      useElements.getState().add(el);
+      return true;
+    },
+
+    // ================= プレゼンモード =================
+    startPresent() {
+      const s = get();
+      if (!toolEnabled('laser', usePrefs.getState().features)) return;
+      set({ presenting: true, tool: 'laser', prevTool: s.tool === 'laser' ? s.prevTool : s.tool, selection: EMPTY_SEL, adjustMode: false });
+    },
+    stopPresent() {
+      const s = get();
+      set({ presenting: false, tool: s.prevTool === 'laser' ? 'pen' : s.prevTool });
+    },
+
+    // ================= 複数端末同期 =================
+    applyRemote(ops) {
+      const s = get();
+      const nb = s.notebook;
+      if (!nb || !ops.length) return [];
+      const r = applyOps({ pageIds: nb.pageIds, pages: s.pages }, nbLike(nb), ops);
+      const orderChanged = r.doc.pageIds.join('|') !== nb.pageIds.join('|');
+      if (!r.changed.size && !r.metaChanged && !orderChanged) return r.assetIds;
+      r.changed.forEach((id) => dirty.add(id));
+      metaDirty = true;
+      set({
+        pages: r.doc.pages,
+        notebook: {
+          ...nb, pageIds: r.doc.pageIds,
+          ...(r.nb && r.metaChanged ? { title: r.nb.title, settings: r.nb.settings, template: r.nb.template } : {})
+        },
+        current: clamp(s.current, 0, Math.max(0, r.doc.pageIds.length - 1)),
+        saveStatus: 'dirty'
+      });
+      schedule();
+      return r.assetIds;
     }
   };
 });
