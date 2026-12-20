@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookPlus, Download, FileUp, HelpCircle, MoreVertical, Search, Upload } from 'lucide-react';
+import { BookPlus, Download, FileUp, GraduationCap, HelpCircle, MoreVertical, Search, Upload, Users } from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { ImportModal } from '../components/ImportModal';
 import { SettingsModal } from '../components/SettingsModal';
 import { Book3D } from '../components/Book3D';
+import { FlashcardsModal } from '../components/FlashcardsModal';
+import { dueCountByNotebook } from '../lib/cards';
+import { useFeature, usePrefs } from '../store/prefs';
 import { NotebookLookPanel } from '../components/NotebookLookPanel';
 import { createNotebook, db, deleteNotebook, duplicateNotebook, patchNotebook, putAsset } from '../db';
 import { exportBackup, importBackup } from '../lib/backup';
@@ -14,7 +17,8 @@ import type { Cover, CoverStyle, Notebook, PaperKind, Template } from '../types'
 type Sort = 'updated' | 'created' | 'title';
 type Dialog =
   | null | { t: 'new' } | { t: 'rename'; nb: Notebook } | { t: 'cover'; nb: Notebook }
-  | { t: 'delete'; nb: Notebook } | { t: 'look'; nb: Notebook } | { t: 'settings' } | { t: 'import' };
+  | { t: 'delete'; nb: Notebook } | { t: 'look'; nb: Notebook } | { t: 'settings' } | { t: 'settings-sync' } | { t: 'settings-ocr' } | { t: 'import' }
+  | { t: 'cards'; nid: string | null };
 
 function CoverPicker({ preset, setPreset, file, setFile, style, setStyle }: { preset: number; setPreset: (n: number) => void; file: File | null; setFile: (f: File | null) => void; style: CoverStyle; setStyle: (s: CoverStyle) => void }) {
   return (
@@ -89,6 +93,8 @@ function NewNotebookModal({ onClose, onCreated }: { onClose: () => void; onCreat
   );
 }
 
+const usePrefsHasCards = () => usePrefs.getState().features.cards !== false;
+
 export default function Home() {
   const [list, setList] = useState<Notebook[]>([]);
   const [q, setQ] = useState('');
@@ -102,8 +108,18 @@ export default function Home() {
   const [toast, setToast] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const reload = useCallback(async () => setList(await db.notebooks.toArray()), []);
+  const cardsOn = useFeature('cards');
+  const syncOn = useFeature('sync');
+  const [dueRaw, setDue] = useState<Record<string, number>>({});
+  const due = cardsOn ? dueRaw : {};
+  const reload = useCallback(async () => {
+    setList(await db.notebooks.toArray());
+    try { setDue(await dueCountByNotebook()); } catch (e) { console.error(e); }
+  }, []);
   useEffect(() => { void reload(); }, [reload]);
+  // 通知から開いた場合(#/review)は復習を開く
+  useEffect(() => { if (location.hash === '#/review' && usePrefsHasCards()) setDialog({ t: 'cards', nid: null }); }, []);
+  const dueTotal = Object.values(due).reduce((a, b) => a + b, 0);
   useEffect(() => {
     const close = () => setMenu(null);
     window.addEventListener('click', close);
@@ -135,6 +151,8 @@ export default function Home() {
         <button className="btn btn-ghost" onClick={() => void doExport()} title="全ノートをZIPでバックアップ"><Download size={16} />全体エクスポート</button>
         <button className="btn btn-ghost" onClick={() => fileRef.current?.click()}><Upload size={16} />インポート</button>
         <input ref={fileRef} type="file" accept=".zip,.json,application/zip,application/json" className="hidden" onChange={(e) => { void doImport(e.target.files?.[0]); e.target.value = ''; }} />
+        {cardsOn && <button className={`btn ${dueTotal ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setDialog({ t: 'cards', nid: null })}><GraduationCap size={16} />復習・カード{dueTotal ? `(${dueTotal})` : ''}</button>}
+        {syncOn && <button className="btn btn-ghost" onClick={() => setDialog({ t: 'settings-sync' })} title="他の端末のノートに参加"><Users size={16} />同期</button>}
         <button className="btn btn-ghost" onClick={() => setDialog({ t: 'settings' })}><HelpCircle size={16} />設定・ヘルプ</button>
       </header>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -155,7 +173,10 @@ export default function Home() {
         ) : (
           <div className="grid gap-x-4 gap-y-6" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(230px,1fr))' }}>
             {shown.map((nb) => (
-              <div key={nb.id} className="group relative rounded-xl bg-gradient-to-b from-stone-50 to-stone-200 px-2 pb-3 pt-4 shadow-sm">
+              <div key={nb.id} className={`group relative rounded-xl bg-gradient-to-b from-stone-50 to-stone-200 px-2 pb-3 pt-4 shadow-sm ${due[nb.id] ? 'review-glow' : ''}`}>
+                {due[nb.id] > 0 && (
+                  <button className="absolute right-2 top-2 z-10 rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-amber-950 shadow" onClick={() => setDialog({ t: 'cards', nid: nb.id })}>復習 {due[nb.id]}</button>
+                )}
                 <button className="block w-full" onClick={() => open(nb.id)}><Book3D nb={nb} /></button>
                 <div className="mx-1 -mt-1 h-2 rounded bg-gradient-to-b from-amber-700/40 to-amber-900/30" />
                 <div className="mt-2 flex items-start gap-1 px-1">
@@ -191,6 +212,9 @@ export default function Home() {
       {dialog?.t === 'new' && <NewNotebookModal onClose={() => setDialog(null)} onCreated={(id) => { setDialog(null); open(id); }} />}
       {dialog?.t === 'import' && <ImportModal onClose={() => setDialog(null)} onCreated={(id) => { setDialog(null); open(id); }} />}
       {dialog?.t === 'settings' && <SettingsModal onClose={() => setDialog(null)} onDataChanged={() => void reload()} />}
+      {dialog?.t === 'settings-sync' && <SettingsModal initialTab="sync" onClose={() => { setDialog(null); void reload(); }} onDataChanged={() => void reload()} />}
+      {dialog?.t === 'settings-ocr' && <SettingsModal initialTab="ocr" onClose={() => setDialog(null)} />}
+      {dialog?.t === 'cards' && <FlashcardsModal notebookId={dialog.nid} onClose={() => { setDialog(null); if (location.hash === '#/review') location.hash = '#/'; void reload(); }} onOpenSettings={() => setDialog({ t: 'settings-ocr' })} />}
       {dialog?.t === 'look' && (
         <Modal title="厚み・表紙の質感" onClose={() => { setDialog(null); void reload(); }}>
           <NotebookLookPanel nb={dialog.nb} onChange={async (c) => {
