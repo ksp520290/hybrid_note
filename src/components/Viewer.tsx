@@ -5,12 +5,14 @@ import { clamp } from '../lib/util';
 import { PageView } from './PageView';
 import { PageFlip, type FlipState } from './PageFlip';
 import { usePrefs } from '../store/prefs';
+import { LayerPanel } from './LayerPanel';
 
 export function Viewer() {
   const nb = useEditor((s) => s.notebook);
   const current = useEditor((s) => s.current);
   const viewMode = useEditor((s) => s.viewMode);
   const tool = useEditor((s) => s.tool);
+  const presenting = useEditor((s) => s.presenting);
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 800, h: 600 });
   const [zoom, setZoom] = useState(1);
@@ -34,6 +36,23 @@ export function Viewer() {
     setBox({ w: el.clientWidth, h: el.clientHeight });
     return () => ro.disconnect();
   }, []);
+
+  /** 2本指: 拡大縮小と平行移動を同時に行う(つまんだ位置のコンテンツが指に付いてくる) */
+  const zoomPan = (nz: number, fx: number, fy: number, mx: number, my: number) => {
+    const el = ref.current;
+    if (!el) return;
+    nz = clamp(nz, 0.3, 6);
+    const r = el.getBoundingClientRect();
+    const a = { fx, fy, ox: mx - r.left, oy: my - r.top };
+    if (Math.abs(nz - zoomRef.current) < 1e-6) {
+      el.scrollLeft = a.fx * el.scrollWidth - a.ox;
+      el.scrollTop = a.fy * el.scrollHeight - a.oy;
+      return;
+    }
+    anchor.current = a;
+    zoomRef.current = nz;
+    setZoom(nz);
+  };
 
   const applyZoom = (nz: number, mx?: number, my?: number) => {
     const el = ref.current;
@@ -70,7 +89,12 @@ export function Viewer() {
 
   // ---- 指(touch)によるパン/ピンチ、マウスの手のひらツール ----
   const pts = useRef(new Map<number, { x: number; y: number }>());
-  const g = useRef({ mode: 'none' as 'none' | 'pan' | 'pinch', sx: 0, sy: 0, sl: 0, st: 0, d0: 1, z0: 1, moved: 0, t0: 0, pid: -1 });
+  const g = useRef({ mode: 'none' as 'none' | 'pan' | 'pinch', sx: 0, sy: 0, sl: 0, st: 0, d0: 1, z0: 1, fx: 0, fy: 0, moved: 0, t0: 0, pid: -1 });
+  /** 指でも描画できる設定のとき、描画系ツールでは1本指はスクロールせず描画に使う(2本指でスクロール/ピンチ) */
+  const touchDraws = () => {
+    const t = toolRef.current;
+    return usePrefs.getState().touchDraw && ['pen', 'marker', 'eraser', 'select', 'stamp', 'tape'].includes(t) && !useEditor.getState().adjustMode;
+  };
   const lastTap = useRef({ t: 0, x: 0, y: 0 });
 
   const backToPen = () => useEditor.getState().set_({ tool: 'pen', selection: { pageId: null, strokeIds: [], region: null, textId: null }, adjustMode: false });
@@ -90,10 +114,16 @@ export function Viewer() {
       pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const G = g.current;
       if (pts.current.size === 1) {
-        Object.assign(G, { mode: 'pan', sx: e.clientX, sy: e.clientY, sl: el.scrollLeft, st: el.scrollTop, moved: 0, t0: Date.now() });
+        if (touchDraws()) G.mode = 'none';
+        else Object.assign(G, { mode: 'pan', sx: e.clientX, sy: e.clientY, sl: el.scrollLeft, st: el.scrollTop, moved: 0, t0: Date.now() });
       } else if (pts.current.size === 2) {
         const [a, b] = [...pts.current.values()];
-        Object.assign(G, { mode: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: zoomRef.current, moved: 99 });
+        const r = el.getBoundingClientRect();
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        Object.assign(G, {
+          mode: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: zoomRef.current, moved: 99,
+          fx: (el.scrollLeft + mx - r.left) / el.scrollWidth, fy: (el.scrollTop + my - r.top) / el.scrollHeight
+        });
       }
     } else if (e.pointerType === 'mouse' && e.button === 0 && toolRef.current === 'hand') {
       el.setPointerCapture(e.pointerId);
@@ -109,7 +139,7 @@ export function Viewer() {
     if (G.mode === 'pinch' && pts.current.size >= 2) {
       const [a, b] = [...pts.current.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-      applyZoom(G.z0 * (d / G.d0), (a.x + b.x) / 2, (a.y + b.y) / 2);
+      zoomPan(G.z0 * (d / G.d0), G.fx, G.fy, (a.x + b.x) / 2, (a.y + b.y) / 2);
     } else if (G.mode === 'pan') {
       const dx = e.clientX - G.sx, dy = e.clientY - G.sy;
       G.moved = Math.max(G.moved, Math.hypot(dx, dy));
@@ -143,7 +173,8 @@ export function Viewer() {
     else if (pts.current.size === 1) {
       const p = [...pts.current.values()][0];
       const el = ref.current!;
-      Object.assign(G, { mode: 'pan', sx: p.x, sy: p.y, sl: el.scrollLeft, st: el.scrollTop, moved: 99 });
+      if (touchDraws()) G.mode = 'none';
+      else Object.assign(G, { mode: 'pan', sx: p.x, sy: p.y, sl: el.scrollLeft, st: el.scrollTop, moved: 99 });
     }
   };
 
@@ -211,6 +242,8 @@ export function Viewer() {
         <button className={`flex items-center gap-1 px-2.5 py-1.5 text-xs ${viewMode === 'spread' ? 'bg-blue-600 text-white' : 'hover:bg-slate-100'}`}
           onClick={() => useEditor.getState().set_({ viewMode: 'spread' })}><BookOpen size={14} />見開き</button>
       </div>
+
+      {!presenting && <LayerPanel />}
 
       {/* 右上クイックページ移動 */}
       <div data-nopan className="absolute right-3 top-3 flex flex-col items-end gap-1">

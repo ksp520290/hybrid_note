@@ -14,6 +14,7 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
   const [fmt, setFmt] = useState<'pdf' | 'png'>('pdf');
   const [scope, setScope] = useState<'all' | 'current'>('all');
   const [withToc, setWithToc] = useState(true);
+  const [withTapes, setWithTapes] = useState(false);
   const [scale, setScale] = useState(2);
   const [busy, setBusy] = useState(false);
   const [prog, setProg] = useState<[number, number]>([0, 0]);
@@ -29,12 +30,12 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
     try {
       const base = safeName(nb.title);
       if (fmt === 'png') {
-        const blob = await exportPagePng(pages[curId], nb, scale);
+        const blob = await exportPagePng(pages[curId], nb, scale, withTapes);
         downloadBlob(blob, `${base}_p${current + 1}.png`);
       } else {
         let ids = scope === 'current' ? [curId] : nb.pageIds;
         if (!withToc) ids = ids.filter((id) => !isTocPage(pages[id]));
-        const blob = await exportPdf(nb, pages, ids, { scale, signal: ctl.current.signal, onProgress: (d, t) => setProg([d, t]) });
+        const blob = await exportPdf(nb, pages, ids, { scale, withTapes, signal: ctl.current.signal, onProgress: (d, t) => setProg([d, t]) });
         downloadBlob(blob, scope === 'current' ? `${base}_p${current + 1}.pdf` : `${base}.pdf`);
       }
       onClose();
@@ -68,6 +69,9 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
             </label>
           </>
         )}
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={withTapes} onChange={(e) => setWithTapes(e.target.checked)} />マスキングテープを隠した状態で含める(暗記用プリント)
+        </label>
         <div>
           <label className="mb-1 block font-medium">画質</label>
           <div className="flex gap-2">

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Copy, Loader2, ScanText } from 'lucide-react';
 import { Modal } from './Modal';
 import { useEditor } from '../store/editor';
@@ -7,7 +7,7 @@ import { DEFAULT_MODEL, ocrImage } from '../lib/gemini';
 import { renderRegionPng, type Region } from '../lib/ocrRender';
 import { strokeBounds, unionBounds } from '../lib/ink';
 
-export function OcrDialog({ onClose, onOpenSettings }: { onClose: () => void; onOpenSettings: () => void }) {
+export function OcrDialog({ onClose, onOpenSettings, replace = false }: { onClose: () => void; onOpenSettings: () => void; replace?: boolean }) {
   const sel = useEditor((s) => s.selection);
   const page = useEditor((s) => (s.selection.pageId ? s.pages[s.selection.pageId] : undefined));
   const paper = useEditor((s) => s.notebook?.paper);
@@ -19,6 +19,7 @@ export function OcrDialog({ onClose, onOpenSettings }: { onClose: () => void; on
   const [result, setResult] = useState('');
   const [needKey, setNeedKey] = useState(false);
   const [copied, setCopied] = useState(false);
+  const autoRan = useRef(false);
 
   let region: Region | null = null;
   if (page && paper) {
@@ -54,6 +55,18 @@ export function OcrDialog({ onClose, onOpenSettings }: { onClose: () => void; on
     } finally { setBusy(false); }
   };
 
+  // 「テキスト変換」から開いた場合は、画像の準備ができ次第そのまま変換を始める(APIキー未設定なら案内を表示)
+  useEffect(() => {
+    if (replace && b64 && !autoRan.current) { autoRan.current = true; void run(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replace, b64]);
+
+  const replaceWithText = () => {
+    if (!sel.pageId || !region || !result.trim()) return;
+    useEditor.getState().replaceStrokesWithText(sel.pageId, sel.strokeIds, result, region);
+    onClose();
+  };
+
   const insert = () => {
     if (!sel.pageId || !region || !paper) return;
     const st = useEditor.getState();
@@ -65,7 +78,7 @@ export function OcrDialog({ onClose, onOpenSettings }: { onClose: () => void; on
   };
 
   return (
-    <Modal title="手書きの文字起こし(OCR)" onClose={onClose} size="lg">
+    <Modal title={replace ? '手書きをテキストに変換' : '手書きの文字起こし(OCR)'} onClose={onClose} size="lg">
       {!region ? <p className="text-sm">範囲が選択されていません。</p> : (
         <div className="space-y-3">
           <div className="flex max-h-48 items-center justify-center overflow-auto rounded-lg border bg-slate-50 p-2">
@@ -92,7 +105,8 @@ export function OcrDialog({ onClose, onOpenSettings }: { onClose: () => void; on
             <div>
               <textarea className="input h-40 font-mono" value={result} onChange={(e) => setResult(e.target.value)} />
               <div className="mt-2 flex gap-2">
-                <button className="btn btn-primary flex-1" onClick={insert}>テキストボックスとして挿入</button>
+                {replace && sel.strokeIds.length > 0 && <button className="btn btn-primary flex-1" onClick={replaceWithText}>手書きをテキストに置き換える</button>}
+                <button className={`btn flex-1 ${replace && sel.strokeIds.length > 0 ? 'btn-ghost' : 'btn-primary'}`} onClick={insert}>テキストボックスとして挿入</button>
                 <button className="btn btn-ghost flex-1" onClick={copy}><Copy size={14} />{copied ? 'コピーしました' : 'クリップボードへコピー'}</button>
               </div>
             </div>

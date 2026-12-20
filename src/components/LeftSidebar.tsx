@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, Plus, Settings, Trash2 } from 'lucide-react';
 import { useEditor } from '../store/editor';
 import { PageView } from './PageView';
 import { TocPanel } from './TocPanel';
@@ -26,7 +26,7 @@ function LazyThumb({ pageId }: { pageId: string }) {
   );
 }
 
-export function LeftSidebar() {
+export function LeftSidebar({ onSettings }: { onSettings: () => void }) {
   const nb = useEditor((s) => s.notebook);
   const current = useEditor((s) => s.current);
   const viewMode = useEditor((s) => s.viewMode);
@@ -45,6 +45,7 @@ export function LeftSidebar() {
       <div className="flex border-b text-xs">
         <button className={`flex-1 py-2 ${tab === 'pages' ? 'border-b-2 border-blue-600 font-bold text-blue-700' : 'text-slate-500'}`} onClick={() => setTab('pages')}>ページ</button>
         <button className={`flex-1 py-2 ${tab === 'toc' ? 'border-b-2 border-blue-600 font-bold text-blue-700' : 'text-slate-500'}`} onClick={() => setTab('toc')}>目次</button>
+        <button className="flex-none border-l px-2.5 text-slate-500 hover:bg-slate-100" title="このノートの設定(暗記テープ・赤文字の一括隠し など)" aria-label="このノートの設定" onClick={onSettings}><Settings size={15} /></button>
       </div>
       {tab === 'toc' ? (
         <TocPanel />

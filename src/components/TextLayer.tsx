@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react';
+import { usePrefs } from '../store/prefs';
+import { toolEnabled } from '../lib/features';
 import { useEditor } from '../store/editor';
 import type { TextBox } from '../types';
 import { FONT_CSS } from '../lib/util';
@@ -8,6 +10,8 @@ const EMPTY: TextBox[] = [];
 /** 第2層: テキストボックス群 (ページ座標系・scale変換済みコンテナの内側に置く) */
 export function TextLayer({ pageId, scale, interactive }: { pageId: string; scale: number; interactive: boolean }) {
   const texts = useEditor((s) => s.pages[pageId]?.texts ?? EMPTY);
+  const showText = useEditor((s) => s.showText);
+  if (!showText) return null;
   return (
     <div className="absolute inset-0" style={{ pointerEvents: 'none' }}>
       {texts.map((t) => <TextBoxView key={t.id} pageId={pageId} t={t} scale={scale} interactive={interactive} />)}
@@ -20,8 +24,9 @@ function TextBoxView({ pageId, t, scale, interactive }: { pageId: string; t: Tex
   const selected = useEditor((s) => s.selection.textId === t.id && s.selection.pageId === pageId);
   const focusId = useEditor((s) => s.focusTextId);
   const hit = useEditor((s) => s.highlight?.textId === t.id && s.highlight.pageId === pageId);
+  const layer = useEditor((s) => s.layer);
   const ref = useRef<HTMLTextAreaElement>(null);
-  const editable = interactive && tool === 'text';
+  const editable = interactive && tool === 'text' && layer !== 'ink';
   const u = 1 / scale;
 
   useEffect(() => {
@@ -46,12 +51,25 @@ function TextBoxView({ pageId, t, scale, interactive }: { pageId: string; t: Tex
     el.setPointerCapture(e.pointerId);
     const sx = e.clientX, sy = e.clientY, ox = t.x, oy = t.y, ow = t.w, oh = t.h;
     const st = useEditor.getState();
+    let lpTimer: number | undefined;
+    let lastX = sx, lastY = sy;
+    const clean = () => { window.clearTimeout(lpTimer); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+    // 「移動」つまみの長押し → このテキストボックスをスタンプ(エレメント)として登録
+    if (mode === 'move') {
+      lpTimer = window.setTimeout(() => {
+        clean();
+        if (!toolEnabled('stamp', usePrefs.getState().features)) return;
+        useEditor.setState({ elementMenu: { x: lastX, y: lastY } });
+      }, 650);
+    }
     const move = (ev: PointerEvent) => {
       const dx = (ev.clientX - sx) / scale, dy = (ev.clientY - sy) / scale;
+      lastX = ev.clientX; lastY = ev.clientY;
+      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 6) window.clearTimeout(lpTimer);
       if (mode === 'move') st.updateText(pageId, t.id, { x: ox + dx, y: oy + dy }, 'tbmove-' + t.id);
       else st.updateText(pageId, t.id, { w: Math.max(40, ow + dx), h: Math.max(t.fontSize * 1.4 + 8, oh + dy) }, 'tbsize-' + t.id);
     };
-    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+    const up = () => clean();
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
   };
 

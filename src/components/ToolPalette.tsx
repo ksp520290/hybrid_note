@@ -1,5 +1,6 @@
 import { Move } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { usePrefs } from '../store/prefs';
 import { useEditor } from '../store/editor';
 import { TEMPLATES, clamp } from '../lib/util';
 
@@ -15,6 +16,7 @@ function Sec({ title, children }: { title: string; children: ReactNode }) {
 /** 右サイドバー: 背景の設定。ペン等のツール選択は上部の浮動ツールバー(FloatingToolbar)へ移動 */
 export function ToolPalette() {
   const s = useEditor();
+  const features = usePrefs((p) => p.features);
   const nb = s.notebook;
   if (!nb) return null;
   const pageId = nb.pageIds[s.current];
@@ -69,10 +71,17 @@ export function ToolPalette() {
       </Sec>
       <Sec title="操作のヒント">
         <p className="text-[10px] leading-snug text-slate-400">
-          ペン: 手書き / 指: スクロール・ピンチ拡大 / ページの空白をダブルタップ(クリック): テキスト作成 /
-          テキストツール中に紙の外側(灰色の部分)をダブルタップ: ペンに戻る。
+          ペン・指・外付けペン: 手書き(設定の「入力モード設定」で指の描画をOFFにもできます) / 2本指: スクロール・ピンチ拡大 /
+          ページの空白をダブルタップ(クリック): テキスト作成 / テキストツール中に紙の外側(灰色の部分)をダブルタップ: ペンに戻る。
           ツールバーは左端のつまみをドラッグで移動、右端の縮小ボタンで円形に最小化できます。
         </p>
+        {/* ONの機能だけヒントを出す(OFFの機能はここにも表示しない) */}
+        <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[10px] leading-snug text-slate-400">
+          {features.lasso !== false && <li>なげなわ: 囲んで移動・色変更・テキスト変換</li>}
+          {features.elements !== false && <li>スタンプ: タップで配置 / 囲んで長押しで登録</li>}
+          {features.tape !== false && <li>マスキングテープ: ドラッグで貼り、タップで表示/非表示</li>}
+          {features.laser !== false && <li>レーザー: 書き込みなしで赤い光の軌跡を表示</li>}
+        </ul>
       </Sec>
     </aside>
   );

@@ -5,6 +5,7 @@ import { useAssetUrl } from '../lib/assets';
 import { InkCanvas } from './InkCanvas';
 import { TextLayer } from './TextLayer';
 import { TocLayer } from './TocLayer';
+import { TapeLayer } from './TapeLayer';
 import { getToc, hitTocRow, isTocPage, layoutToc } from '../lib/toc';
 
 function templateStyle(t: Template): React.CSSProperties {
@@ -113,6 +114,7 @@ export const PageView = memo(function PageView({ pageId, scale, interactive, lab
         <TextLayer pageId={pageId} scale={scale} interactive={interactive} />
       </div>
       <InkCanvas pageId={pageId} W={W} H={H} scale={scale} interactive={interactive} />
+      <TapeLayer pageId={pageId} W={W} H={H} scale={scale} interactive={interactive} />
       {interactive && adjust && bg.kind === 'image' && (
         <div className="absolute inset-0" style={{ touchAction: 'none', cursor: 'move' }} onPointerDown={startAdjust}>
           <div className="absolute border-2 border-dashed border-orange-500 bg-orange-400/10"
