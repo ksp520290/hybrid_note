@@ -72,6 +72,7 @@ interface EditorState {
   focusTextId: string | null;
   leftOpen: boolean;
   rightOpen: boolean;
+  layerPanel: boolean;
   searchOpen: boolean;
   highlight: { pageId: string; textId?: string; t: number } | null;
   // ---- 追加: レイヤー / プレゼン / テープ / トースト ----
@@ -205,7 +206,7 @@ export const useEditor = create<EditorState>((set, get) => {
     textDefaults: { fontSize: 20, color: '#111827', fontFamily: 'gothic', bold: false, italic: false, underline: false, align: 'left' },
     adjustMode: false,
     selection: EMPTY_SEL, focusTextId: null,
-    leftOpen: true, rightOpen: true, searchOpen: false, highlight: null,
+    leftOpen: window.innerWidth >= 900, rightOpen: window.innerWidth >= 900, layerPanel: false, searchOpen: false, highlight: null,
     layer: 'all', showText: true, showInk: true, prevTool: 'pen',
     tapeMode: 'add', tapeColor: '#fde047', openTapes: {}, presenting: false, toast: null, elementMenu: null,
 

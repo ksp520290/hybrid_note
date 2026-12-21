@@ -7,6 +7,8 @@ import { DEFAULT_PEN_PRESET, presetBindings, type PenBindings } from '../lib/pen
 export type FlipSpeed = 'normal' | 'fast';
 
 /** 永続化する設定(IndexedDB の settings テーブルに key 名のまま保存される) */
+export interface PenState { tool: 'pen' | 'marker'; color: string; width: number }
+
 interface Persisted {
   flipEnabled: boolean;
   flipSpeed: FlipSpeed;
@@ -30,6 +32,9 @@ interface Persisted {
   accOpen: string[];
   /** 機能ごとのON/OFF(OFFの機能はUIから完全に非表示) */
   features: FeatureMap;
+  dblTap: 'toggle' | 'text' | 'pen' | 'off';
+  penDefault: PenState;
+  lastPen: PenState | null;
 }
 
 interface Prefs extends Persisted {
@@ -46,7 +51,8 @@ const DEFAULTS: Persisted = {
   flipEnabled: true, flipSpeed: 'normal', tbMin: false, tbPos: null,
   touchDraw: true, shapeSnap: false, scrubErase: false,
   tbHidden: [...DEFAULT_TB_HIDDEN], penBindings: presetBindings(DEFAULT_PEN_PRESET), penPreset: DEFAULT_PEN_PRESET,
-  reviewNotify: false, accOpen: ['input'], features: { ...DEFAULT_FEATURES }
+  reviewNotify: false, accOpen: ['input'], features: { ...DEFAULT_FEATURES },
+  dblTap: 'toggle', penDefault: { tool: 'pen', color: '#111827', width: 3 }, lastPen: null
 };
 
 export const usePrefs = create<Prefs>((set, get) => ({
