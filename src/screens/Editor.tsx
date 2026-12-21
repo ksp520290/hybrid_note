@@ -7,6 +7,9 @@ import { LeftSidebar } from '../components/LeftSidebar';
 import { Viewer } from '../components/Viewer';
 import { ToolPalette } from '../components/ToolPalette';
 import { FloatingToolbar, PresentBar } from '../components/FloatingToolbar';
+import { Modal } from '../components/Modal';
+import { BackgroundPicker } from '../components/BackgroundPicker';
+import { restorePen } from '../lib/input';
 import { ImportModal } from '../components/ImportModal';
 import { SettingsModal } from '../components/SettingsModal';
 import { NoteSettingsModal } from '../components/NoteSettingsModal';
@@ -18,7 +21,7 @@ import { ElementMenu } from '../components/ElementMenu';
 import { comboFromEvent, matchAction, penLearn, runPenAction } from '../lib/penKeys';
 import { leaveSync, useSync } from '../lib/sync';
 
-type ModalKind = null | 'import' | 'settings' | 'ocr' | 'settings-ocr' | 'settings-sync' | 'export' | 'note-settings' | 'cards';
+type ModalKind = null | 'import' | 'settings' | 'ocr' | 'settings-ocr' | 'settings-sync' | 'export' | 'note-settings' | 'cards' | 'background';
 
 export default function Editor({ id }: { id: string }) {
   const loading = useEditor((s) => s.loading);
@@ -40,6 +43,20 @@ export default function Editor({ id }: { id: string }) {
     if (st.presenting && !toolEnabled('laser', features)) st.stopPresent();
     else if (!toolEnabled(curTool, features)) useEditor.setState({ tool: 'pen', selection: { pageId: null, strokeIds: [], region: null, textId: null } });
   }, [features, curTool]);
+
+  // 起動時は最後のペン(なければ初期値)を復元し、以後の変更を記録。テキスト専用ノートは常にテキスト
+  const ready = !loading && nb?.id === id;
+  const prefsReady = usePrefs((p) => p.loaded);
+  useEffect(() => {
+    if (!ready || !prefsReady) return;
+    if (useEditor.getState().notebook?.settings?.textOnly) { useEditor.getState().setLayer('text'); useEditor.getState().setTool('text'); return; }
+    restorePen();
+    return useEditor.subscribe((s) => {
+      if (s.tool !== 'pen' && s.tool !== 'marker') return;
+      const next = { tool: s.tool, color: s.colors[s.tool], width: s.widths[s.tool] };
+      if (JSON.stringify(next) !== JSON.stringify(usePrefs.getState().lastPen)) usePrefs.getState().setPref('lastPen', next);
+    });
+  }, [ready, prefsReady]);
 
   useEffect(() => {
     void useEditor.getState().open(id);
@@ -76,7 +93,7 @@ export default function Editor({ id }: { id: string }) {
         return;
       }
       const map: Record<string, 'pen' | 'marker' | 'eraser' | 'select' | 'text' | 'hand' | 'laser'> = { p: 'pen', m: 'marker', e: 'eraser', v: 'select', t: 'text', h: 'hand', l: 'laser' };
-      if (map[k]) st.setTool(map[k]);
+      if (map[k] && !st.notebook?.settings?.textOnly) st.setTool(map[k]);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -97,17 +114,17 @@ export default function Editor({ id }: { id: string }) {
   return (
     <div className="flex h-full flex-col">
       {!presenting && (
-        <TopBar onHome={goHome} onImport={() => setModal('import')} onSettings={() => setModal('settings')} onExport={() => setModal('export')}
-          onCards={() => setModal('cards')} onSync={() => setModal('settings-sync')} />
+        <TopBar onHome={goHome} onBackground={() => setModal('background')} />
       )}
       <div className="flex min-h-0 flex-1">
         {left && !presenting && <LeftSidebar onSettings={() => setModal('note-settings')} />}
         <div className="relative flex min-w-0 flex-1">
           <Viewer />
-          {presenting ? <PresentBar /> : <FloatingToolbar onOcr={(m) => { setOcrMode(m ?? 'insert'); setModal('ocr'); }} />}
+          {presenting ? <PresentBar /> : !nb.settings?.textOnly && <FloatingToolbar onOcr={(m) => { setOcrMode(m ?? 'insert'); setModal('ocr'); }} />}
         </div>
-        {right && !presenting && <ToolPalette />}
+        {right && !presenting && <ToolPalette onOcrSettings={() => setModal('settings-ocr')} />}
       </div>
+      {modal === 'background' && <Modal title="背景" onClose={() => setModal(null)}><BackgroundPicker /></Modal>}
       {searchOpen && <SearchPanel />}
       <ElementMenu />
       {toast && <div className="pointer-events-none fixed bottom-16 left-1/2 z-[60] max-w-[90vw] -translate-x-1/2 rounded-full bg-slate-800 px-4 py-2 text-sm text-white shadow-lg">{toast}</div>}

@@ -44,6 +44,7 @@ function CoverPicker({ preset, setPreset, file, setFile, style, setStyle }: { pr
 
 function NewNotebookModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const [title, setTitle] = useState('');
+  const [textOnly, setTextOnly] = useState(window.innerWidth < 640);
   const [preset, setPreset] = useState(0);
   const [cstyle, setCstyle] = useState<CoverStyle>('hard');
   const [file, setFile] = useState<File | null>(null);
@@ -57,12 +58,14 @@ function NewNotebookModal({ onClose, onCreated }: { onClose: () => void; onCreat
     const id = uid();
     let cover: Cover = { kind: 'preset', preset, style: cstyle };
     if (file) cover = { kind: 'image', preset, style: cstyle, assetId: await putAsset(id, file, file.name) };
-    const nb = await createNotebook({ id, title: title.trim() || '無題のノート', cover, paper: makePaper(kind, fw, fh), template });
+    const nb = await createNotebook({ id, title: title.trim() || '無題のノート', cover, paper: makePaper(kind, fw, fh), template, ...(textOnly ? { tocPage: false } : {}) });
+    if (textOnly) await patchNotebook(nb.id, { settings: { ...nb.settings, textOnly: true } });
     onCreated(nb.id);
   };
   return (
     <Modal title="新規ノート" onClose={onClose}>
       <div className="space-y-3 text-sm">
+        <label className="flex gap-2"><input type="checkbox" checked={textOnly} onChange={(e) => setTextOnly(e.target.checked)} />テキスト専用ノート(小画面向け・キーボード入力のみ)</label>
         <div><label className="mb-1 block font-medium">タイトル</label><input className="input" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="無題のノート" /></div>
         <div><label className="mb-1 block font-medium">表紙</label><CoverPicker preset={preset} setPreset={setPreset} file={file} setFile={setFile} style={cstyle} setStyle={setCstyle} /></div>
         <div>
