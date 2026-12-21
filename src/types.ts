@@ -27,6 +27,7 @@ export interface TextBox {
   fontFamily: FontKey;
   bold: boolean; italic: boolean; underline: boolean;
   align: Align;
+  lineH?: number; // 直接入力の行高(px)
 }
 
 /** マスキングテープ(暗記用の隠しテープ)。ページ座標系の矩形。auto=true は赤文字の自動検知で作られたもの */
