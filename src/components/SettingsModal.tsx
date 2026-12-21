@@ -1,3 +1,4 @@
+import { DblTapPanel } from './DblTapPanel';
 import { useEffect, useState } from 'react';
 import { ArrowDown, CheckCircle2, ExternalLink, Eye, EyeOff, Loader2, Smartphone, Cloud, WifiOff, X } from 'lucide-react';
 import { Modal } from './Modal';
@@ -374,6 +375,7 @@ export function SettingsModal({ onClose, initialTab, onDataChanged }: { onClose:
   return (
     <Modal title="設定・ヘルプ" onClose={onClose} size="lg">
       <Accordion id="input" title="入力モード設定" desc="指・外付けペン・マウスでの描画・操作 ON/OFF" forceOpen={fo('input')}><InputPanel /></Accordion>
+      <Accordion id="dbltap" title="ダブルタップとペンの初期値" forceOpen={fo('dbltap')}><DblTapPanel /></Accordion>
       <Accordion id="features" title="機能のON/OFF" desc="使わない機能はUIから完全に非表示" forceOpen={fo('features')}><FeaturesPanel /></Accordion>
       <Accordion id="toolbar" title="ツールバーの表示項目" desc="使わない機能を隠してすっきりさせる" forceOpen={fo('toolbar')}><ToolbarPanel /></Accordion>
       <Accordion id="pen" title="外付けペンのショートカット" desc="戻す・消しゴム・ペン・テキストボックスの切り替え など" forceOpen={fo('pen')}><PenKeysPanel /></Accordion>

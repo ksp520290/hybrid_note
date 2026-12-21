@@ -159,10 +159,6 @@ export function FloatingToolbar({ onOcr }: { onOcr: (mode?: 'insert' | 'replace'
             className={`flex h-9 w-9 flex-none items-center justify-center rounded-lg ${s.tool === id ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
           >{ICONS[id]}</button>
         ))}
-        {visible('present') && (
-          <button title="プレゼンモード" aria-label="プレゼンモード" onClick={() => s.startPresent()}
-            className="flex h-9 w-9 flex-none items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200">{ICONS.present}</button>
-        )}
         {visible('undo') && (
           <button title="元に戻す" aria-label="元に戻す" disabled={!s.undoStack.length} onClick={() => s.undo()}
             className="flex h-9 w-9 flex-none items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-30">{ICONS.undo}</button>

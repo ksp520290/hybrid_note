@@ -2,13 +2,14 @@ import { memo, useRef } from 'react';
 import { useEditor } from '../store/editor';
 import type { Background, Template } from '../types';
 import { useAssetUrl } from '../lib/assets';
+import { doubleTap, typeAt } from '../lib/input';
 import { InkCanvas } from './InkCanvas';
 import { TextLayer } from './TextLayer';
 import { TocLayer } from './TocLayer';
 import { TapeLayer } from './TapeLayer';
 import { getToc, hitTocRow, isTocPage, layoutToc } from '../lib/toc';
 
-function templateStyle(t: Template): React.CSSProperties {
+export function templateStyle(t: Template): React.CSSProperties {
   switch (t) {
     case 'ruled':
       return {
@@ -60,6 +61,8 @@ export const PageView = memo(function PageView({ pageId, scale, interactive, lab
   const paper = useEditor((s) => s.notebook?.paper);
   const adjust = useEditor((s) => s.adjustMode);
   const tap = useRef<{ x: number; y: number; t: number; type: string } | null>(null);
+  const moved = useRef(false);
+  const last = useRef({ t: 0, x: 0, y: 0 });
   if (!page || !paper) return null;
   const { width: W, height: H } = paper;
   const bg = page.background;
@@ -69,6 +72,7 @@ export const PageView = memo(function PageView({ pageId, scale, interactive, lab
   const onTapUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = tap.current;
     tap.current = null;
+    moved.current = !d || d.type === 'pen' || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8;
     if (!d || !isToc || !interactive || adjust || d.type === 'pen' || e.pointerType === 'pen') return;
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8 || Date.now() - d.t > 500) return;
     const nb = useEditor.getState().notebook;
@@ -80,10 +84,22 @@ export const PageView = memo(function PageView({ pageId, scale, interactive, lab
     if (item && !row.broken) useEditor.getState().jumpToPage(item.pageId);
   };
 
-  const onDouble = (e: React.MouseEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('[data-tb]')) return;
+  // タップ: 2回でペン/テキスト切替、テキストツール中の1回でその行から入力 (内蔵ペンは筆記なので除外)
+  const onClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!interactive || adjust || isToc || moved.current) return;
+    const el = e.target as HTMLElement;
+    const box = el.closest('[data-tb]');
     const r = e.currentTarget.getBoundingClientRect();
-    useEditor.getState().addTextAt(pageId, (e.clientX - r.left) / scale, (e.clientY - r.top) / scale);
+    const at = { pageId, x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale };
+    const l = last.current, now = Date.now();
+    const textOnly = !!useEditor.getState().notebook?.settings?.textOnly;
+    if (!textOnly && now - l.t < 350 && Math.hypot(e.clientX - l.x, e.clientY - l.y) < 30 && !(box && (el as HTMLTextAreaElement).value)) {
+      last.current = { t: 0, x: 0, y: 0 };
+      doubleTap(at);
+      return;
+    }
+    last.current = { t: now, x: e.clientX, y: e.clientY };
+    if (!box && useEditor.getState().tool === 'text') typeAt(at.pageId, at.x, at.y);
   };
 
   const startAdjust = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -104,7 +120,7 @@ export const PageView = memo(function PageView({ pageId, scale, interactive, lab
       data-page-id={pageId} data-scale={scale}
       className="relative flex-none bg-white shadow-xl"
       style={{ width: W * scale, height: H * scale }}
-      onDoubleClick={interactive ? onDouble : undefined}
+      onClick={onClick}
       onPointerDown={(e) => { tap.current = { x: e.clientX, y: e.clientY, t: Date.now(), type: e.pointerType }; }}
       onPointerUp={onTapUp}
     >

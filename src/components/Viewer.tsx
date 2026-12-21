@@ -5,6 +5,7 @@ import { clamp } from '../lib/util';
 import { PageView } from './PageView';
 import { PageFlip, type FlipState } from './PageFlip';
 import { usePrefs } from '../store/prefs';
+import { doubleTap } from '../lib/input';
 import { LayerPanel } from './LayerPanel';
 
 export function Viewer() {
@@ -97,12 +98,9 @@ export function Viewer() {
   };
   const lastTap = useRef({ t: 0, x: 0, y: 0 });
 
-  const backToPen = () => useEditor.getState().set_({ tool: 'pen', selection: { pageId: null, strokeIds: [], region: null, textId: null }, adjustMode: false });
   const onDouble = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (toolRef.current !== 'text') return;
-    const t = e.target as HTMLElement;
-    if (t.closest('[data-page-id],[data-nopan],textarea,input,button')) return;
-    backToPen();
+    if ((e.target as HTMLElement).closest('[data-page-id],[data-nopan],textarea,input,button')) return;
+    doubleTap();
   };
 
   const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -156,16 +154,8 @@ export function Viewer() {
       const now = Date.now();
       const lt = lastTap.current;
       if (now - lt.t < 350 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 30) {
-        const target = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
-        const pageEl = target?.closest('[data-page-id]') as HTMLElement | null;
-        if (pageEl && !target?.closest('[data-tb]')) {
-          const r = pageEl.getBoundingClientRect();
-          const sc = Number(pageEl.dataset.scale) || 1;
-          useEditor.getState().addTextAt(pageEl.dataset.pageId!, (e.clientX - r.left) / sc, (e.clientY - r.top) / sc);
-        } else if (!pageEl && toolRef.current === 'text') {
-          // テキストツール中に紙の外側(サイド)をダブルタップ → ペンに戻る
-          backToPen();
-        }
+        const target = document.elementFromPoint(e.clientX, e.clientY);
+        if (!target?.closest('[data-page-id]')) doubleTap(); // 紙の外側
         lastTap.current = { t: 0, x: 0, y: 0 };
       } else lastTap.current = { t: now, x: e.clientX, y: e.clientY };
     }

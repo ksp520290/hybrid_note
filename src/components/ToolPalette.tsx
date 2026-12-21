@@ -1,88 +1,62 @@
-import { Move } from 'lucide-react';
-import type { ReactNode } from 'react';
-import { usePrefs } from '../store/prefs';
+import { useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, Download, FileUp, GraduationCap, HelpCircle, Image, Layers, Presentation, Users } from 'lucide-react';
 import { useEditor } from '../store/editor';
-import { TEMPLATES, clamp } from '../lib/util';
+import { useFeature } from '../store/prefs';
+import { InlineModal } from './Modal';
+import { BackgroundPicker } from './BackgroundPicker';
+import { LayerPanel } from './LayerPanel';
+import { ImportModal } from './ImportModal';
+import { ExportModal } from './ExportModal';
+import { SettingsModal } from './SettingsModal';
+import { FlashcardsModal } from './FlashcardsModal';
+import { SyncPanel } from './SyncPanel';
+import { toolEnabled } from '../lib/features';
+import { usePrefs } from '../store/prefs';
 
-function Sec({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="border-b p-3">
-      <h3 className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-400">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-/** 右サイドバー: 背景の設定。ペン等のツール選択は上部の浮動ツールバー(FloatingToolbar)へ移動 */
-export function ToolPalette() {
-  const s = useEditor();
-  const features = usePrefs((p) => p.features);
-  const nb = s.notebook;
+/** 右サイドバー: アイコンでジャンプできる単一展開アコーディオン */
+export function ToolPalette({ onOcrSettings }: { onOcrSettings: () => void }) {
+  const nb = useEditor((s) => s.notebook);
+  useEditor((s) => s.layerPanel);
+  const cards = useFeature('cards'), sync = useFeature('sync');
+  const present = usePrefs((p) => toolEnabled('laser', p.features));
+  const [open, setOpen] = useState<string | null>('bg');
+  const refs = useRef<Record<string, HTMLElement | null>>({});
   if (!nb) return null;
-  const pageId = nb.pageIds[s.current];
-  const page = s.pages[pageId];
-  const bg = page?.background;
-
-  const setBgScale = (ratio: number) => {
-    if (!bg || bg.kind !== 'image') return;
-    const w = nb.paper.width * ratio;
-    const h = w * (bg.naturalH / bg.naturalW);
-    const cx = bg.x + bg.w / 2, cy = bg.y + bg.h / 2;
-    s.setBackground(pageId, { ...bg, w, h, x: cx - w / 2, y: cy - h / 2 }, 'bgscale-' + pageId);
+  const none = () => {};
+  const items: [string, string, ReactNode, () => ReactNode][] = ([
+    ['bg', '背景', <Image size={18} />, () => <BackgroundPicker />],
+    ['layer', '編集レイヤー', <Layers size={18} />, () => <><LayerPanel inline /><label className="mt-2 flex gap-1 text-xs"><input type="checkbox" checked={useEditor.getState().layerPanel} onChange={(e) => useEditor.getState().set_({ layerPanel: e.target.checked })} />ノート上にも表示</label></>],
+    present && ['present', 'プレゼンモード', <Presentation size={18} />, () => <button className="btn btn-primary w-full" onClick={() => useEditor.getState().startPresent()}>プレゼンを開始</button>],
+    cards && ['cards', 'フラッシュカード', <GraduationCap size={18} />, () => <FlashcardsModal notebookId={nb.id} onClose={none} onOpenSettings={onOcrSettings} />],
+    sync && ['sync', '複数端末で同期', <Users size={18} />, () => <SyncPanel />],
+    ['import', 'PDF・画像を読み込み', <FileUp size={18} />, () => <ImportModal notebook={nb} onClose={() => setOpen(null)} onCreated={(id) => { location.hash = '#/note/' + id; }} />],
+    ['export', 'PDF・画像として出力', <Download size={18} />, () => <ExportModal onClose={() => setOpen(null)} />],
+    ['settings', '設定・ヘルプ', <HelpCircle size={18} />, () => <SettingsModal onClose={none} />]
+  ] as const).filter(Boolean) as [string, string, ReactNode, () => ReactNode][];
+  const jump = (id: string) => {
+    setOpen(id);
+    requestAnimationFrame(() => refs.current[id]?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   };
-  const resetBg = () => {
-    if (!bg || bg.kind !== 'image') return;
-    const sc = Math.min(nb.paper.width / bg.naturalW, nb.paper.height / bg.naturalH);
-    const w = bg.naturalW * sc, h = bg.naturalH * sc;
-    s.setBackground(pageId, { ...bg, w, h, x: (nb.paper.width - w) / 2, y: (nb.paper.height - h) / 2 });
-  };
-
   return (
-    <aside data-keepfocus className="no-select w-[232px] flex-none overflow-y-auto border-l bg-white">
-      <Sec title="背景">
-        <div className="mb-2 grid grid-cols-3 gap-1">
-          {TEMPLATES.map((t) => (
-            <button key={t.key} onClick={() => s.setPageTemplate('page', pageId, t.key)}
-              className={`rounded-lg border py-1.5 text-[11px] ${bg?.kind === 'template' && bg.template === t.key ? 'border-blue-500 bg-blue-50 font-bold' : ''}`}>{t.label}</button>
+    <aside data-keepfocus className="flex w-72 max-w-[85vw] flex-none flex-col border-l bg-white max-sm:absolute max-sm:bottom-0 max-sm:right-0 max-sm:top-12 max-sm:z-40 max-sm:shadow-xl">
+      <nav className="flex flex-wrap gap-1 border-b p-2">
+        {items.map(([id, label, icon]) => (
+          <button key={id} title={label} aria-label={label} onClick={() => jump(id)}
+            className={`rounded-lg p-2 ${open === id ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{icon}</button>
+        ))}
+      </nav>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <InlineModal.Provider value={true}>
+          {items.map(([id, label, , body]) => (
+            <section key={id} ref={(el) => { refs.current[id] = el; }} className="border-b">
+              <button aria-expanded={open === id} onClick={() => setOpen(open === id ? null : id)} className="flex w-full items-center justify-between px-3 py-2.5 text-sm font-bold text-slate-800">
+                {label}<ChevronDown size={16} className={open === id ? 'rotate-180' : ''} />
+              </button>
+              {open === id && <div className="p-3 pt-0">{body()}</div>}
+            </section>
           ))}
-        </div>
-        <div className="grid grid-cols-3 gap-1">
-          {TEMPLATES.map((t) => (
-            <button key={t.key} title={`全ページを${t.label}に`} onClick={() => { if (confirm(`全ページ(PDF・画像背景を除く)を「${t.label}」にしますか?`)) s.setPageTemplate('all', pageId, t.key); }}
-              className="rounded border py-0.5 text-[10px] text-slate-500 hover:bg-slate-100">全:{t.label}</button>
-          ))}
-        </div>
-        <p className="mt-1 text-[10px] text-slate-400">背景を変えても文字・手書きは消えません。</p>
-        {bg?.kind === 'image' && (
-          <div className="mt-3 rounded-lg bg-orange-50 p-2">
-            <button onClick={() => s.set_({ adjustMode: !s.adjustMode, tool: s.adjustMode ? s.tool : 'hand' })}
-              className={`btn w-full text-xs ${s.adjustMode ? 'btn-primary' : 'btn-ghost'}`}><Move size={14} />背景調整モード {s.adjustMode ? 'ON' : 'OFF'}</button>
-            {s.adjustMode && (
-              <div className="mt-2">
-                <p className="mb-1 text-[10px] text-slate-500">ページ上をドラッグで位置調整</p>
-                <label className="text-xs text-slate-500">拡大率: {Math.round((bg.w / nb.paper.width) * 100)}%</label>
-                <input type="range" min={0.2} max={3} step={0.01} className="w-full" value={clamp(bg.w / nb.paper.width, 0.2, 3)} onChange={(e) => setBgScale(Number(e.target.value))} />
-                <button className="btn btn-ghost mt-1 w-full text-xs" onClick={resetBg}>ページに合わせる</button>
-              </div>
-            )}
-            {!s.adjustMode && <p className="mt-1 text-[10px] text-slate-500">通常時は背景がロックされています。</p>}
-          </div>
-        )}
-      </Sec>
-      <Sec title="操作のヒント">
-        <p className="text-[10px] leading-snug text-slate-400">
-          ペン・指・外付けペン: 手書き(設定の「入力モード設定」で指の描画をOFFにもできます) / 2本指: スクロール・ピンチ拡大 /
-          ページの空白をダブルタップ(クリック): テキスト作成 / テキストツール中に紙の外側(灰色の部分)をダブルタップ: ペンに戻る。
-          ツールバーは左端のつまみをドラッグで移動、右端の縮小ボタンで円形に最小化できます。
-        </p>
-        {/* ONの機能だけヒントを出す(OFFの機能はここにも表示しない) */}
-        <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[10px] leading-snug text-slate-400">
-          {features.lasso !== false && <li>なげなわ: 囲んで移動・色変更・テキスト変換</li>}
-          {features.elements !== false && <li>スタンプ: タップで配置 / 囲んで長押しで登録</li>}
-          {features.tape !== false && <li>マスキングテープ: ドラッグで貼り、タップで表示/非表示</li>}
-          {features.laser !== false && <li>レーザー: 書き込みなしで赤い光の軌跡を表示</li>}
-        </ul>
-      </Sec>
+        </InlineModal.Provider>
+      </div>
     </aside>
   );
 }

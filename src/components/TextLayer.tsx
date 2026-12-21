@@ -3,6 +3,7 @@ import { usePrefs } from '../store/prefs';
 import { toolEnabled } from '../lib/features';
 import { useEditor } from '../store/editor';
 import type { TextBox } from '../types';
+import { editTodo } from '../lib/input';
 import { FONT_CSS } from '../lib/util';
 
 const EMPTY: TextBox[] = [];
@@ -40,9 +41,17 @@ function TextBoxView({ pageId, t, scale, interactive }: { pageId: string; t: Tex
     fontSize: t.fontSize, color: t.color, fontFamily: FONT_CSS[t.fontFamily],
     fontWeight: t.bold ? 700 : 400, fontStyle: t.italic ? 'italic' : 'normal',
     textDecoration: t.underline ? 'underline' : 'none', textAlign: t.align,
-    lineHeight: 1.4, padding: 4, margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+    lineHeight: t.lineH ? `${t.lineH}px` : 1.4, padding: 4, margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
     width: '100%', height: '100%', background: 'transparent', border: 'none', outline: 'none',
     resize: 'none', overflow: 'hidden', display: 'block', boxSizing: 'border-box'
+  };
+
+  const todo = (el: HTMLTextAreaElement, op: 'mark' | 'check' | 'enter') => {
+    const r = editTodo(el.value, el.selectionStart, op);
+    if (!r) return false;
+    useEditor.getState().updateText(pageId, t.id, { text: r[0], h: Math.max(t.h, r[0].split('\n').length * (t.lineH ?? t.fontSize * 1.4) + 8) });
+    requestAnimationFrame(() => el.setSelectionRange(r[1], r[1]));
+    return true;
   };
 
   const drag = (e: React.PointerEvent, mode: 'move' | 'resize') => {
@@ -99,7 +108,11 @@ function TextBoxView({ pageId, t, scale, interactive }: { pageId: string; t: Tex
             if (rt && rt.closest('[data-keepfocus]')) return;
             if (!t.text.trim()) useEditor.getState().deleteText(pageId, t.id);
           }}
-          onKeyDown={(e) => { if (e.key === 'Escape') e.currentTarget.blur(); }}
+          onClick={(e) => { if (editable) todo(e.currentTarget, 'check'); }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') e.currentTarget.blur();
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && todo(e.currentTarget, 'enter')) e.preventDefault();
+          }}
         />
       ) : (
         <div style={textStyle}>{t.text}</div>
@@ -115,6 +128,11 @@ function TextBoxView({ pageId, t, scale, interactive }: { pageId: string; t: Tex
               display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 11 * u
             }}
           >移動</div>
+          <button
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => { if (ref.current) todo(ref.current, 'mark'); }}
+            style={{ position: 'absolute', left: 60 * u, [gripBelow ? 'top' : 'bottom']: '100%', height: 20 * u, padding: `0 ${8 * u}px`, fontSize: 11 * u, background: '#1e293b', color: '#fff', borderRadius: 4 * u, pointerEvents: 'auto' }}
+          >☐ ToDo</button>
           <div
             onPointerDown={(e) => drag(e, 'resize')}
             title="ドラッグでリサイズ"
