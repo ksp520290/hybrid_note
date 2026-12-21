@@ -78,7 +78,7 @@ export async function renderPageCanvas(page: Page, nb: Notebook, scale: number, 
     if (t.h >= t.fontSize * 1.4) ctx.clip();
     ctx.font = `${t.italic ? 'italic ' : ''}${t.bold ? '700' : '400'} ${t.fontSize}px ${FONT_CSS[t.fontFamily]}`;
     ctx.fillStyle = t.color; ctx.textBaseline = 'middle'; ctx.textAlign = t.align;
-    const lh = t.fontSize * 1.4;
+    const lh = t.lineH ?? t.fontSize * 1.4;
     const ax = t.align === 'left' ? t.x + 4 : t.align === 'center' ? t.x + t.w / 2 : t.x + t.w - 4;
     wrapText(ctx, t.text, t.w - 8).forEach((ln, i) => {
       const cy = t.y + 4 + (i + 0.5) * lh;
